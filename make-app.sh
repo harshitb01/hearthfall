@@ -2,6 +2,7 @@
 set -euo pipefail
 source_dir=$(cd "$(dirname "$0")" && pwd)
 cd "$source_dir"
+/usr/bin/python3 scripts/check-privacy.py
 destination="${1:-$source_dir/build}"
 mkdir -p "$destination"
 destination=$(cd "$destination" && pwd)
@@ -56,6 +57,6 @@ cat > "$bundle/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 codesign --force --sign - --entitlements Privacy.entitlements "$bundle"
-codesign --verify --strict "$bundle"
+/usr/bin/python3 scripts/check-privacy.py "$bundle"
 mv "$bundle" "$app"
 print "$app"
