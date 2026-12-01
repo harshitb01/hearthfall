@@ -1,6 +1,6 @@
 # Hearthfall
 
-Hearthfall is an offline macOS menu-bar app for desktop snow and Christmas effects. It builds on the MIT-licensed SnowTale v1.0.0 project. The fireplace, synthetic crackle, frost, snow globe, and app icon are original to this fork.
+Hearthfall is an offline macOS menu-bar app for desktop snow and Christmas effects. It builds on the MIT-licensed SnowTale v1.0.0 project. The fireplace, synthetic crackle, frost, snow globe, and app icon are original to this fork. The cabin backdrop is drawn in Swift, and five built-in instrumentals are synthesized from editable notes during the build.
 
 Click the snowflake to open the controls. Turn on Frost and sweep the pointer through it. Toggle Frost off and on to reset it. Crackle starts only when selected while the fireplace is on.
 
@@ -10,10 +10,16 @@ The Apple App Sandbox blocks incoming and outgoing network connections. The app 
 
 Snowflake, snowman, and plow counts live in memory while the app runs. The privacy preference and access bookmarks for explicitly imported songs stay in the app's local macOS container. Music file access is read-only. Open at Login is opt-in through macOS.
 
-The build checks the source entitlements and the signature of every architecture. It fails if App Sandbox is disabled or a permission outside the current allowlist is added. Run `./scripts/check-privacy.py` by itself for a source check, or pass a signed app bundle to check that build too.
+The build verifies the bundle signature and checks that App Sandbox and Hardened Runtime are enabled for both architectures. It fails if a permission outside the current allowlist is added. Run `./scripts/check-privacy.py` by itself for a source entitlement check, or pass a signed app bundle to verify the build too.
 
 ## Build
 
-On macOS with Xcode command-line tools, run `./make-app.sh` from this folder. It produces `build/Hearthfall.app` for Intel and Apple silicon. An optional argument specifies a different output directory. The script leaves existing apps in place.
+On macOS with the free Xcode command-line tools, run `./make-app.sh` from this folder. It produces `build/Hearthfall.app` for Intel and Apple silicon. An optional argument specifies a different output directory. The script leaves existing apps in place.
 
-Upstream code and original third-party music credits are retained in [LICENSE](LICENSE). [SnowTale upstream](https://github.com/zeyu-snowtale/SnowTale)
+The build uses the macOS SDK and standard Python library. Building and using the app locally requires no paid account, subscription, or dependency download. The build is signed ad hoc for local use. Apple's Developer ID signing and notarization are separate distribution steps. [Apple Developer account overview](https://developer.apple.com/help/account/basics/about-your-developer-account)
+
+## Use and modification
+
+SnowTale's MIT License grants permission to use, modify, and redistribute its source at no charge. Keep the upstream copyright and license notices with any distributed copies. [Upstream license](https://github.com/zeyu-snowtale/SnowTale/blob/v1.0.0/LICENSE)
+
+The original cabin illustration is in [WinterBackdrop.swift](Sources/WinterBackdrop.swift), and the instrumentals are in [make-music.py](scripts/make-music.py). The earlier photo and recordings are credited in [LICENSE](LICENSE) for historical copies.

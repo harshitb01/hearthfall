@@ -114,7 +114,7 @@ import AVFoundation
     }
 }
 
-// MARK: - 圣诞音乐播放器（内置 CC-BY 4.0 原声录制曲目 + 本地音乐导入）
+// MARK: - Built-in instrumentals and local music imports
 
 @MainActor final class HolidayPlayer: NSObject, AVAudioPlayerDelegate {
     static let shared = HolidayPlayer()
@@ -123,7 +123,6 @@ import AVFoundation
         let title: String
         let subtitle: String
         let url: URL?
-        let isBuiltIn: Bool
     }
 
     private(set) var tracks: [Track] = []
@@ -139,69 +138,36 @@ import AVFoundation
     private let bookmarkKey = "wic_local_music_bookmarks"
     private var scopedMusic: [URL] = []
 
-    private static let builtInDefs: [(file: String, title: String)] = [
-        ("We Wish You.mp3", "We Wish You a Merry Christmas"),
-        ("Jingle Bells.mp3", "Jingle Bells"),
-        ("Deck the Halls B.mp3", "Deck the Halls"),
-        ("Silent Night.mp3", "Silent Night"),
-        ("Dance Of The Sugar Plum Fairies.mp3", "Dance of the Sugar Plum Fairy"),
-    ]
-
     static let creditsText = """
-    内置圣诞音乐均为知识共享署名许可（Creative Commons: By Attribution 4.0 License）的免费商用原声曲目：
+    Hearthfall synthesizes its built-in instrumentals at build time. Use + Add to play music from your Mac.
 
-    • We Wish you a Merry Christmas
-    • Jingle Bells
-    • Deck the Halls B
-    • Silent Night
-    • Dance of the Sugar Plum Fairies
-
-    作者：Kevin MacLeod (incompetech.com)
-    许可协议：https://creativecommons.org/licenses/by/4.0/
-
-    您也可以点击「+ 本地歌曲」导入自己电脑上的 MP3 / M4A / WAV 音频。
+    Hearthfall builds on SnowTale by Shi Yike and the SnowTale Contributors under the MIT License. The license is included with the app.
     """
 
     private override init() {
         super.init()
-        for def in Self.builtInDefs {
-            if let u = Self.resolveBuiltInURL(fileName: def.file) {
-                tracks.append(Track(title: def.title, subtitle: "Kevin MacLeod · CC-BY 4.0", url: u, isBuiltIn: true))
-            }
+        let builtInURLs = Bundle.main.urls(forResourcesWithExtension: "wav", subdirectory: "Music") ?? []
+        for url in builtInURLs.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            tracks.append(Track(title: url.deletingPathExtension().lastPathComponent,
+                                subtitle: "Hearthfall Instrumental", url: url))
         }
         if tracks.isEmpty {
-            tracks.append(Track(title: "Music files not found", subtitle: "Use + Add to choose a song", url: nil, isBuiltIn: true))
+            tracks.append(Track(title: "Music files not found", subtitle: "Use + Add to choose a song", url: nil))
         }
         let bookmarks = UserDefaults.standard.array(forKey: bookmarkKey) as? [Data] ?? []
         for bookmark in bookmarks {
             var stale = false
             guard let url = try? URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope, .withoutUI],
                                      relativeTo: nil, bookmarkDataIsStale: &stale),
-                  url.startAccessingSecurityScopedResource() else { continue }
+                  url.isFileURL, url.startAccessingSecurityScopedResource() else { continue }
             scopedMusic.append(url)
             tracks.append(Track(title: url.deletingPathExtension().lastPathComponent,
-                                subtitle: "Local Music", url: url, isBuiltIn: false))
+                                subtitle: "Local Music", url: url))
         }
-
     }
 
     deinit {
         for url in scopedMusic { url.stopAccessingSecurityScopedResource() }
-    }
-
-    private static func resolveBuiltInURL(fileName: String) -> URL? {
-        let fm = FileManager.default
-        if let res = Bundle.main.resourceURL {
-            let bundled = res.appendingPathComponent("Music").appendingPathComponent(fileName)
-            if fm.fileExists(atPath: bundled.path) { return bundled }
-        }
-        if let exeDir = Bundle.main.executableURL?.deletingLastPathComponent() {
-            let local1 = exeDir.appendingPathComponent("assets/music").appendingPathComponent(fileName)
-            if fm.fileExists(atPath: local1.path) { return local1 }
-        }
-        let cwdLocal = URL(fileURLWithPath: fm.currentDirectoryPath).appendingPathComponent("assets/music").appendingPathComponent(fileName)
-        if fm.fileExists(atPath: cwdLocal.path) { return cwdLocal }
-        return nil
     }
 
     var currentTrack: Track { tracks[max(0, min(currentIndex, tracks.count - 1))] }
@@ -244,7 +210,7 @@ import AVFoundation
         var existing = Set(tracks.compactMap { $0.url?.path })
         var addedFirst: Int?
         var bookmarks = UserDefaults.standard.array(forKey: bookmarkKey) as? [Data] ?? []
-        for u in urls where !existing.contains(u.path) {
+        for u in urls where u.isFileURL && !existing.contains(u.path) {
             if let bookmark = try? u.bookmarkData(options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
                                                   includingResourceValuesForKeys: nil, relativeTo: nil) {
                 bookmarks.append(bookmark)
@@ -252,7 +218,7 @@ import AVFoundation
             existing.insert(u.path)
             if addedFirst == nil { addedFirst = tracks.count }
             tracks.append(Track(title: u.deletingPathExtension().lastPathComponent,
-                                subtitle: "Local Music", url: u, isBuiltIn: false))
+                                subtitle: "Local Music", url: u))
         }
         UserDefaults.standard.set(bookmarks, forKey: bookmarkKey)
         if let first = addedFirst {

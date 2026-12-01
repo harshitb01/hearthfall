@@ -29,18 +29,27 @@ def check_entitlements(actual, location):
 
 
 def check_app(app):
-    subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", app], check=True)
+    subprocess.run(
+        ["/usr/bin/codesign", "--verify", "--all-architectures", "--deep", "--strict", app],
+        check=True,
+    )
     contents = app / "Contents"
     with (contents / "Info.plist").open("rb") as file:
         executable = contents / "MacOS" / plistlib.load(file)["CFBundleExecutable"]
     architectures = subprocess.check_output(
         ["/usr/bin/lipo", "-archs", executable], text=True
     ).split()
+    if set(architectures) != {"arm64", "x86_64"}:
+        raise ValueError("Expected both Intel and Apple silicon in the signed app")
     for architecture in architectures:
         output = subprocess.check_output(
-            ["/usr/bin/codesign", "-d", "--arch", architecture, "--entitlements", ":-", app],
+            ["/usr/bin/codesign", "-d", "--verbose=2", "--arch", architecture,
+             "--entitlements", ":-", app],
             stderr=subprocess.STDOUT,
         )
+        flags = re.search(rb"^CodeDirectory .+ flags=0x([0-9a-fA-F]+)\(", output, re.MULTILINE)
+        if flags is None or not (int(flags[1], 16) & 0x10000):  # CS_RUNTIME
+            raise ValueError(f"Hardened Runtime is off for {architecture}")
         match = re.search(rb"<\?xml\b.*?</plist>", output, re.DOTALL)
         if match is None:
             raise ValueError(f"Could not read signed entitlements for {architecture}")

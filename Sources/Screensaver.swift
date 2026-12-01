@@ -19,7 +19,7 @@ final class SettingsPanel: NSPanel {
     override var canBecomeMain: Bool { true }
 }
 
-// MARK: - 🎄 温馨圣诞木屋实景屏保（真实电影级壁炉圣诞树摄影 + 暖金彩灯虚化呼吸 + 炉火微光 + 景深飘雪 + 现代锁屏倒计时）
+// MARK: - Winter cabin screensaver
 
 final class AuroraScreensaverScene: SKScene {
     private var t: CGFloat = 0
@@ -84,43 +84,28 @@ final class AuroraScreensaverScene: SKScene {
     }
 
     private func buildCozyHomeBackdrop() {
-        var bgImg: NSImage? = nil
-        if let resURL = Bundle.main.resourceURL?.appendingPathComponent("screensaver_bg.jpg"),
-           FileManager.default.fileExists(atPath: resURL.path) {
-            bgImg = NSImage(contentsOf: resURL)
+        let image = makeWinterBackdrop()
+        let backdrop = SKSpriteNode(texture: SKTexture(image: image))
+        let imageAspect = image.size.width / image.size.height
+        if size.width / max(1, size.height) > imageAspect {
+            backdrop.size = CGSize(width: size.width, height: size.width / imageAspect)
         } else {
-            let devPath = FileManager.default.currentDirectoryPath + "/assets/screensaver_bg.jpg"
-            if FileManager.default.fileExists(atPath: devPath) { bgImg = NSImage(contentsOfFile: devPath) }
+            backdrop.size = CGSize(width: size.height * imageAspect, height: size.height)
         }
-        if let img = bgImg {
-            let tex = SKTexture(image: img)
-            let sp = SKSpriteNode(texture: tex)
-            let imgAspect = img.size.width / max(1, img.size.height)
-            let scrAspect = size.width / max(1, size.height)
-            if scrAspect > imgAspect {
-                sp.size = CGSize(width: size.width, height: size.width / imgAspect)
-            } else {
-                sp.size = CGSize(width: size.height * imgAspect, height: size.height)
-            }
-            sp.position = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
-            sp.zPosition = 0
-            addChild(sp)
-            // 极克制的缓慢电影级推拉感
-            sp.run(.repeatForever(.sequence([
-                .scale(to: 1.045, duration: 28),
-                .scale(to: 1.000, duration: 28),
-            ])))
-        }
+        backdrop.position = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+        addChild(backdrop)
+        backdrop.run(.repeatForever(.sequence([
+            .scale(to: 1.045, duration: 28),
+            .scale(to: 1.000, duration: 28),
+        ])))
     }
 
-    /// 贴合实拍木屋圣诞树彩灯与火炉微光的柔和虚化光斑呼吸
     private func buildWarmBokehAndFireGlow() {
         guard let st = softTex else { return }
 
-        // 火炉玻璃门内暖橘火光呼吸（画面中左下方）
         let fg = SKSpriteNode(texture: st)
         fg.size = CGSize(width: size.width * 0.16, height: size.height * 0.18)
-        fg.position = CGPoint(x: size.width * 0.44, y: size.height * 0.42)
+        fg.position = CGPoint(x: size.width * 0.65, y: size.height * 0.31)
         fg.color = NSColor(calibratedRed: 1.0, green: 0.48, blue: 0.14, alpha: 1)
         fg.colorBlendFactor = 1.0
         fg.blendMode = .add
@@ -129,11 +114,10 @@ final class AuroraScreensaverScene: SKScene {
         addChild(fg)
         fireGlow = fg
 
-        // 圣诞树区域散落的暖金虚化光斑呼吸（中右圣诞树轮廓 + 右侧窗边串灯）
         let spots: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [
-            (0.64, 0.82, 46, 0.26), (0.68, 0.72, 62, 0.28), (0.61, 0.66, 54, 0.24),
-            (0.73, 0.62, 66, 0.28), (0.66, 0.54, 58, 0.26), (0.76, 0.50, 72, 0.24),
-            (0.58, 0.52, 52, 0.22), (0.93, 0.42, 68, 0.24), (0.96, 0.34, 54, 0.22),
+            (0.622, 0.326, 46, 0.20), (0.720, 0.326, 56, 0.23),
+            (0.598, 0.255, 50, 0.12), (0.742, 0.262, 55, 0.14),
+            (0.184, 0.190, 52, 0.10), (0.890, 0.154, 62, 0.11),
         ]
         for (idx, s) in spots.enumerated() {
             let orb = SKSpriteNode(texture: st)
