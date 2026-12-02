@@ -114,7 +114,7 @@ import AVFoundation
     }
 }
 
-// MARK: - Built-in instrumentals and local music imports
+// MARK: - Built-in holiday music and local music imports
 
 @MainActor final class HolidayPlayer: NSObject, AVAudioPlayerDelegate {
     static let shared = HolidayPlayer()
@@ -138,18 +138,26 @@ import AVFoundation
     private let bookmarkKey = "wic_local_music_bookmarks"
     private var scopedMusic: [URL] = []
 
+    private static let builtInTracks: [(file: String, title: String)] = [
+        ("We Wish You", "We Wish You a Merry Christmas"),
+        ("Jingle Bells", "Jingle Bells"),
+        ("Deck the Halls B", "Deck the Halls"),
+        ("Silent Night", "Silent Night"),
+        ("Dance Of The Sugar Plum Fairies", "Dance of the Sugar Plum Fairies"),
+    ]
+
     static let creditsText = """
-    Hearthfall synthesizes its built-in instrumentals at build time. Use + Add to play music from your Mac.
+    The five built-in holiday recordings are by Kevin MacLeod (incompetech.com) under CC BY 4.0. The MP3 tags and embedded artwork were removed. Use + Add to play music from your Mac.
 
     Hearthfall builds on SnowTale by Shi Yike and the SnowTale Contributors under the MIT License. The license is included with the app.
     """
 
     private override init() {
         super.init()
-        let builtInURLs = Bundle.main.urls(forResourcesWithExtension: "wav", subdirectory: "Music") ?? []
-        for url in builtInURLs.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
-            tracks.append(Track(title: url.deletingPathExtension().lastPathComponent,
-                                subtitle: "Hearthfall Instrumental", url: url))
+        for track in Self.builtInTracks {
+            if let url = Bundle.main.url(forResource: track.file, withExtension: "mp3", subdirectory: "Music") {
+                tracks.append(Track(title: track.title, subtitle: "Kevin MacLeod", url: url))
+            }
         }
         if tracks.isEmpty {
             tracks.append(Track(title: "Music files not found", subtitle: "Use + Add to choose a song", url: nil))

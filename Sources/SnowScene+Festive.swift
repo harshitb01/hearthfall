@@ -25,24 +25,24 @@ extension SnowScene {
          NSColor(calibratedRed: 0.98, green: 0.96, blue: 1.0, alpha: 1)],
     ]
 
+    private var menuBarBottom: CGFloat {
+        guard let screen = NSScreen.screens.first else { return size.height - 28 }
+        return screen.visibleFrame.maxY - screen.frame.minY
+    }
+
     func rebuildGarlands() {
         garlandRoot.removeAllChildren()
         garlandBulbs.removeAll()
-        for entry in windowGarlands.values { entry.node.removeFromParent() }
-        windowGarlands.removeAll()
 
         garlandRoot.isHidden = !Cfg.garlandsEnabled
         guard Cfg.garlandsEnabled, size.width > 120 else { return }
 
         // 紧贴系统顶部状态栏（菜单栏）正下方分界线挂一条横跨桌面顶部的精致长彩灯（垂坠弧度稍大，柔和优雅）
-        let barBottomY = NSScreen.screens.first?.visibleFrame.maxY ?? (size.height - 28)
-        let (barGarland, barBulbs) = makeWindowGarland(width: size.width + 20, sag: 18.0, swagTargetW: 148)
-        barGarland.position = CGPoint(x: -10, y: barBottomY)
+        let (barGarland, barBulbs) = makeDesktopGarland(width: size.width + 20)
+        barGarland.position = CGPoint(x: -10, y: menuBarBottom)
         barGarland.zPosition = 5.6
         garlandRoot.addChild(barGarland)
         garlandBulbs = barBulbs
-
-        syncWindowGarlands()
     }
 
     func stepGarlands(_ dt: CGFloat) {
@@ -51,15 +51,18 @@ extension SnowScene {
         let amp = 0.22 + Cfg.garlandTwinkle * 0.65
         let musicBoost: CGFloat = HolidayPlayer.shared.isPlaying ? 1.45 : 1.0
 
-        let m = NSEvent.mouseLocation
+        let mouse = NSEvent.mouseLocation
+        let origin = view?.window?.frame.origin ?? .zero
+        let m = CGPoint(x: mouse.x - origin.x, y: mouse.y - origin.y)
         let mdx = m.x - lastGarlandMouse.x
         let mMoved = hypot(mdx, m.y - lastGarlandMouse.y) > 1.5
+        let emitsSparks = NSEvent.pressedMouseButtons == 0
         lastGarlandMouse = m
 
-        func updateBulb(_ b: GarlandBulb) {
+        for b in garlandBulbs {
             if b.touchBoost > 0 { b.touchBoost = max(0, b.touchBoost - dt * 1.65) }
             if mMoved, t - b.lastTouchT > 0.35, let parent = b.pivot.parent {
-                let wp = parent.convert(b.pivot.position, to: self)
+                let wp = parent.convert(b.pivot.position, to: garlandRoot)
                 if hypot(m.x - wp.x, m.y - (wp.y - 4.5)) < 20 {
                     b.lastTouchT = t
                     b.touchBoost = 1.0
@@ -72,20 +75,21 @@ extension SnowScene {
                         .rotate(toAngle: -swingDir * 0.05, duration: 0.10),
                         .rotate(toAngle: 0, duration: 0.09),
                     ]), withKey: "touchSwing")
-                    // 从被触摸的彩灯处迸发 2 颗迷你光尘星星
-                    for _ in 0..<2 {
-                        let sp = SKShapeNode(circleOfRadius: CGFloat.random(in: 1.3...2.2))
-                        sp.fillColor = b.baseColor.blended(withFraction: 0.45, of: .white) ?? b.baseColor
-                        sp.strokeColor = .clear
-                        sp.glowWidth = 2.5
-                        sp.position = CGPoint(x: wp.x, y: wp.y - 5)
-                        sp.zPosition = 20
-                        world.addChild(sp)
-                        sp.run(.sequence([
-                            .group([.moveBy(x: CGFloat.random(in: -18...18), y: CGFloat.random(in: -22...(-6)), duration: 0.55),
-                                    .fadeOut(withDuration: 0.55), .scale(to: 0.2, duration: 0.55)]),
-                            .removeFromParent()
-                        ]))
+                    if emitsSparks {
+                        for _ in 0..<2 {
+                            let sp = SKShapeNode(circleOfRadius: CGFloat.random(in: 1.3...2.2))
+                            sp.fillColor = b.baseColor.blended(withFraction: 0.45, of: .white) ?? b.baseColor
+                            sp.strokeColor = .clear
+                            sp.glowWidth = 2.5
+                            sp.position = CGPoint(x: wp.x, y: wp.y - 5)
+                            sp.zPosition = 20
+                            garlandRoot.addChild(sp)
+                            sp.run(.sequence([
+                                .group([.moveBy(x: CGFloat.random(in: -18...18), y: CGFloat.random(in: -22...(-6)), duration: 0.55),
+                                        .fadeOut(withDuration: 0.55), .scale(to: 0.2, duration: 0.55)]),
+                                .removeFromParent()
+                            ]))
+                        }
                     }
                 }
             }
@@ -94,11 +98,6 @@ extension SnowScene {
             b.sprite.alpha = glowA
             b.sprite.setScale(0.85 + 0.28 * s + b.touchBoost * 0.55)
             b.core.alpha = min(1.0, 0.55 + 0.45 * glowA + b.touchBoost * 0.35)
-        }
-
-        for b in garlandBulbs { updateBulb(b) }
-        for entry in windowGarlands.values {
-            for b in entry.bulbs { updateBulb(b) }
         }
     }
 
@@ -133,15 +132,14 @@ extension SnowScene {
         wasMouseInDock = inDock
     }
 
-    /// 为桌面顶部或应用窗口顶部边缘打造精致的圣诞彩灯串（深松绿弧线 + 鎏金灯座 + 水滴玻珠 + 高光点 + 径向辉光）
-    func makeWindowGarland(width w: CGFloat, sag: CGFloat = 11.0, swagTargetW: CGFloat = 112) -> (SKNode, [GarlandBulb]) {
+    private func makeDesktopGarland(width w: CGFloat) -> (SKNode, [GarlandBulb]) {
         let root = SKNode()
-        root.zPosition = 5.4
         guard let bTex = bulbTex, w >= 110 else { return (root, []) }
 
+        let sag: CGFloat = 18
         let inset: CGFloat = 14
         let span = max(40, w - inset * 2)
-        let swags = max(2, Int((span / swagTargetW).rounded()))
+        let swags = max(2, Int((span / 148).rounded()))
         let stepW = span / CGFloat(swags)
 
         let wirePath = CGMutablePath()
@@ -217,43 +215,6 @@ extension SnowScene {
             }
         }
         return (root, bulbs)
-    }
-
-    func syncWindowGarlands() {
-        if !Cfg.garlandsEnabled {
-            for entry in windowGarlands.values { entry.node.removeFromParent() }
-            windowGarlands.removeAll()
-            return
-        }
-        let activeIDs = Set(order.prefix(8).map { $0.id })
-        for (id, entry) in windowGarlands where !activeIDs.contains(id) {
-            entry.node.removeFromParent()
-            windowGarlands.removeValue(forKey: id)
-        }
-        for item in order.prefix(8) {
-            let r = item.rect
-            // 仅给顶部未被遮挡的可见窗口挂载精致彩灯
-            let topMid = CGPoint(x: r.midX, y: r.maxY - 2)
-            var occluded = false
-            for front in order {
-                if front.id == item.id { break }
-                if front.rect.contains(topMid) { occluded = true; break }
-            }
-            if occluded || r.width < 140 || r.maxY > size.height - 16 {
-                windowGarlands[item.id]?.node.isHidden = true
-                continue
-            }
-            if let existing = windowGarlands[item.id], abs(existing.width - r.width) < 4 {
-                existing.node.isHidden = false
-                existing.node.position = CGPoint(x: r.minX, y: r.maxY)
-            } else {
-                windowGarlands[item.id]?.node.removeFromParent()
-                let (node, bulbs) = makeWindowGarland(width: r.width)
-                node.position = CGPoint(x: r.minX, y: r.maxY)
-                world.addChild(node)
-                windowGarlands[item.id] = (node, r.width, bulbs)
-            }
-        }
     }
 
     // MARK: 彩蛋动画：偶遇圣诞流星划过夜空
@@ -361,12 +322,20 @@ extension SnowScene {
         if trees.isEmpty { rebuildTrees(); return }
         let dr = dockRect
         for tr in trees where !tr.falling && !tr.removing {
-            if tr.onDock, let dr = dr, dr.width > 80 {
+            if tr.onDock {
+                let wasHidden = tr.node.isHidden
+                tr.node.isHidden = dr == nil && tr !== draggedTree
+                guard let dr, dr.width > 80 else { continue }
                 let inset: CGFloat = 12
                 let usable = max(10, dr.width - inset * 2)
                 tr.targetX = dr.minX + inset + usable * tr.anchorFrac
                 tr.targetY = dr.maxY + Cfg.dockTopOffset - 1
-            } else if !tr.onDock {
+                if wasHidden {
+                    tr.node.position = CGPoint(x: tr.targetX, y: tr.targetY)
+                    tr.node.alpha = 0
+                    tr.node.run(.fadeIn(withDuration: 0.18), withKey: "dockReveal")
+                }
+            } else {
                 tr.targetY = 2
                 tr.targetX = max(36, min(size.width - 36, size.width * tr.anchorFrac))
             }
@@ -434,7 +403,7 @@ extension SnowScene {
 
     func treeAt(_ m: CGPoint) -> ChristmasTree? {
         guard Cfg.christmasTreesEnabled else { return nil }
-        for tr in trees.reversed() where !tr.removing && !tr.falling {
+        for tr in trees.reversed() where !tr.removing && !tr.falling && !tr.node.isHidden {
             let p = tr.node.position
             let h = 76 * tr.currentScale
             let hw = 28 * tr.currentScale
@@ -556,7 +525,7 @@ extension SnowScene {
     }
 
     func pushTreeOffDock(_ tr: ChristmasTree, dir: CGFloat) {
-        guard tr.onDock, !tr.falling, !tr.removing else { return }
+        guard tr.onDock, !tr.falling, !tr.removing, !tr.node.isHidden else { return }
         tr.onDock = false
         tr.falling = true
         tr.vx = dir * rnd(110, 175)
@@ -1440,7 +1409,6 @@ extension SnowScene {
                 p.remove()
             }
             piles.removeAll()
-            lastRect.removeAll()
             order.removeAll()
             computeOcclusion()
             ground?.redraw()
@@ -1925,17 +1893,33 @@ extension SnowScene {
         var i = droppedGifts.count - 1
         while i >= 0 {
             let g = droppedGifts[i]
+            if g.fadeStarted && g.node.parent == nil {
+                droppedGifts.remove(at: i)
+                i -= 1
+                continue
+            }
+            if g.resting {
+                if let pile = g.restingPile,
+                   pile === ground || pile === dockPile || piles.values.contains(where: { $0 === pile }),
+                   let column = pile.col(at: g.node.position.x) {
+                    g.node.position.y = pile.surface(column) + g.halfH - 1
+                    g.node.isHidden = pile.occ[column]
+                } else {
+                    g.resumeFalling()
+                }
+            }
             if !g.resting {
-                let prevY = g.node.position.y
+                let previous = g.node.position
                 g.vel.dy -= Cfg.gravity * 0.34 * dt
                 g.vel.dx += Cfg.windBias * 28 * dt
-                var np = CGPoint(x: g.node.position.x + g.vel.dx * dt,
-                                 y: g.node.position.y + g.vel.dy * dt)
+                var np = CGPoint(x: previous.x + g.vel.dx * dt, y: previous.y + g.vel.dy * dt)
                 g.node.zRotation += g.rotVel * dt
 
-                if g.vel.dy < 0, let surf = landingSurface(x: np.x, from: prevY - g.halfH + 1, to: np.y - g.halfH) {
-                    let sy = (surf.col(at: np.x).map { surf.surface($0) } ?? surf.topY) + g.halfH - 1
-                    np.y = max(np.y, sy)
+                if g.vel.dy < 0, let (surf, column, x) = snowContact(
+                    from: CGPoint(x: previous.x, y: previous.y - g.halfH + 1),
+                    to: CGPoint(x: np.x, y: np.y - g.halfH)) {
+                    let sy = surf.surface(column) + g.halfH - 1
+                    np = CGPoint(x: x, y: sy)
                     if !g.bounced && abs(g.vel.dy) > 95 {
                         g.bounced = true
                         g.vel.dy = abs(g.vel.dy) * 0.28
@@ -1944,6 +1928,7 @@ extension SnowScene {
                     } else {
                         g.resting = true
                         g.restingPile = surf
+                        g.node.isHidden = surf.occ[column]
                         g.vel = .zero
                         g.rotVel = 0
                         g.node.run(.rotate(toAngle: 0, duration: 0.14))
@@ -1960,23 +1945,10 @@ extension SnowScene {
                     droppedGifts.remove(at: i)
                 }
             } else {
-                if let rp = g.restingPile {
-                    let valid = (rp === ground) || (rp === dockPile) || piles.values.contains(where: { $0 === rp })
-                    if valid, let c = rp.col(at: g.node.position.x) {
-                        g.node.isHidden = rp.occ[c]
-                    } else {
-                        g.resting = false
-                        g.bounced = false
-                        g.restingPile = nil
-                        g.node.isHidden = false
-                        g.vel = CGVector(dx: rnd(-25, 25), dy: 10)
-                    }
-                }
                 g.restAge += dt
                 if g.restAge > 36.0 && !g.fadeStarted {
                     g.fadeStarted = true
                     g.node.run(.sequence([.fadeOut(withDuration: 0.8), .removeFromParent()]))
-                    droppedGifts.remove(at: i)
                 }
             }
             i -= 1

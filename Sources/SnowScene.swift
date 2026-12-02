@@ -40,13 +40,13 @@ final class SnowScene: SKScene {
 
     var flakes: [Flake] = []
     var pool: [Flake] = []
+    private var activeClumps = 0
     var piles: [Int: Pile] = [:]                 // window number -> snow on top of it
-    var lastRect: [Int: CGRect] = [:]
     var order: [(id: Int, rect: CGRect)] = []    // windows from front to back
     var ground: Pile?
     var tex: SKTexture?
-    var sparkleTex: SKTexture?
-    var activeGlints = 0
+    var softSnowTex: SKTexture?
+    var clumpTex: SKTexture?
     let nightSky = SKSpriteNode()
     var bulbTex: SKTexture?
     var lastT: TimeInterval = 0
@@ -54,21 +54,24 @@ final class SnowScene: SKScene {
     var t: CGFloat = 0
     let myPID = getpid()
     let world = SKNode()
-    let hearth = HearthEffects()
+    let frost = FrostEffect()
+    let weatherEffects = WeatherEffects()
+    private(set) var weather = DesktopWeather.saved
+    let garlandScene = SKScene()
     let garlandRoot = SKNode()
     var garlandBulbs: [GarlandBulb] = []
-    var windowGarlands: [Int: (node: SKNode, width: CGFloat, bulbs: [GarlandBulb])] = [:]
     let dockTracker = DockTracker()
     var dockPile: Pile?
     var dockRect: CGRect?
     var dockGlassRect: CGRect?
+    private var dockIsHidden = false
     var dockAcc: CGFloat = 1
     var lastDockHoverShakeT: CGFloat = -10
     var wasMouseInDock = false
     var lastDockHoverMouse = CGPoint.zero
     var balls: [Snowball] = []
     weak var activeBall: Snowball?
-    var lastMouse = NSEvent.mouseLocation
+    var lastRollMouse: CGPoint?
     var ballTex: SKTexture?
     var dragBall: Snowball?
     var dragTarget = CGPoint.zero
@@ -98,6 +101,14 @@ final class SnowScene: SKScene {
         let halfH: CGFloat
         init(node: SKNode, vel: CGVector, rotVel: CGFloat, halfH: CGFloat, waveID: Int = 0) {
             self.node = node; self.vel = vel; self.rotVel = rotVel; self.halfH = halfH; self.waveID = waveID
+        }
+
+        @MainActor func resumeFalling(velocity: CGVector = .zero) {
+            resting = false
+            bounced = false
+            restingPile = nil
+            node.isHidden = false
+            vel = velocity
         }
     }
 
@@ -175,6 +186,7 @@ final class SnowScene: SKScene {
         var snowmanCooldown: CGFloat
         var falling = false
         var lastThrowT: CGFloat = -10
+        var lastSnowballReactionT: CGFloat = -10
         var reactionIndex = 0
         var treeCooldown: CGFloat
         var snowmanInteractCooldown: CGFloat
@@ -222,39 +234,57 @@ final class SnowScene: SKScene {
     /// once, which must not be mistaken for windows closing or being dragged.
     func noteSpaceChange() {
         spaceGraceUntil = t + 1.0
+        pollAcc = CGFloat(Cfg.pollInterval)
+        dockAcc = 1
     }
 
     override func didMove(to view: SKView) {
         backgroundColor = .clear
         tex = makeFlakeTexture()
-        sparkleTex = makeSparkleFlakeTexture()
+        softSnowTex = makeFlakeTexture(soft: true)
+        clumpTex = makeClumpTexture()
         ballTex = makeSnowballTexture()
         speckTex = makeSpeckTexture()
         bulbTex = makeBulbTexture()
+        garlandScene.backgroundColor = .clear
         nightSky.zPosition = -5
-        addChild(nightSky)
+        garlandScene.addChild(nightSky)
+        garlandScene.addChild(garlandRoot)
         layoutNightSky()
         addChild(world)
+        weatherEffects.zPosition = 3
+        addChild(weatherEffects)
         treeRoot.zPosition = 5.5
         world.addChild(treeRoot)
-        garlandRoot.zPosition = 20
-        addChild(garlandRoot)
-        addChild(hearth)
-        hearth.layout(in: size)
+        addChild(frost)
+        frost.layout(in: size)
         resetGround()
         rebuildGarlands()
         setupBuddiesIfNeeded()
         rebuildTrees()
-        for _ in 0..<Cfg.effectiveTargetFlakes { spawnFlake(y: rnd(0, size.height)) }
+        if weather == .snow {
+            for _ in 0..<Cfg.effectiveTargetFlakes { spawnFlake(y: rnd(0, size.height)) }
+        }
     }
 
     override func didChangeSize(_ oldSize: CGSize) {
         guard tex != nil else { return }
-        hearth.layout(in: size)
+        frost.layout(in: size)
         layoutNightSky()
         resetGround()
         rebuildGarlands()
         rebuildTrees()
+        weatherEffects.reset()
+    }
+
+    func setWeather(_ selection: DesktopWeather) {
+        guard weather != selection else { return }
+        weather = selection
+        DesktopWeather.saved = selection
+        weatherEffects.reset()
+        if selection != .snow {
+            for index in flakes.indices.reversed() where !flakes[index].isClump { recycle(at: index) }
+        }
     }
 
     /// Thin deep-blue night band along the top edge only: gives the garland a night sky
@@ -287,6 +317,7 @@ final class SnowScene: SKScene {
 
     func clearAll() {
         while !flakes.isEmpty { recycle(at: flakes.count - 1) }
+        weatherEffects.reset()
         for sweeper in sweepers {
             sweeper.node.removeAllActions()
             sweeper.node.removeFromParent()
@@ -309,6 +340,7 @@ final class SnowScene: SKScene {
         }
         droppedGifts.removeAll()
         activeBall = nil
+        lastRollMouse = nil
         dragBall = nil
         for b in balls {
             removeDecor(stackOf: b)
@@ -334,6 +366,7 @@ final class SnowScene: SKScene {
 
     func recycle(at i: Int) {
         let f = flakes[i]
+        if f.isClump { activeClumps -= 1 }
         f.node.removeFromParent()
         flakes.swapAt(i, flakes.count - 1)
         flakes.removeLast()
@@ -343,85 +376,95 @@ final class SnowScene: SKScene {
     func spawnFlake(y: CGFloat? = nil, burst: Bool = false) {
         let f = obtain()
         let r = CGFloat.random(in: 0...1)
-        let li = r < 0.28 ? 0 : (r < 0.62 ? 1 : 2)   // 28% far, 34% middle, 38% near (richer mid/near snow)
+        let li = r < 0.44 ? 0 : (r < 0.91 ? 1 : 2)
         let L = layers[li]
-        f.inFront = Cfg.flakesInFront && li == 0 && CGFloat.random(in: 0...1) < Cfg.inFrontFraction
+        f.inFront = li == 2 || (li == 0 && CGFloat.random(in: 0...1) < Cfg.inFrontFraction)
         f.isClump = false
         f.ignoreID = -1
         f.canSettle = false
         f.settleBelowY = .greatestFiniteMagnitude
         f.discardOnLanding = false
-        f.size = CGFloat.random(in: L.size) * Cfg.flakeSizeScale
+        f.size = CGFloat.random(in: L.size)
         let speedMul = burst ? rnd(1.15, 1.55) : 1.0
         f.vel = CGVector(dx: burst ? rnd(-35, 35) : 0, dy: -CGFloat.random(in: L.speed) * Cfg.fallSpeed * speedMul)
         f.swayAmp = CGFloat.random(in: L.sway)
         f.swayFreq = rnd(0.6, 1.6)
         f.phase = rnd(0, 6.28)
         f.windFactor = L.wind
-        // ~40% overall ❄️ crystal flakes: 75% of near + 35% of middle
-        f.sparkle = (li == 2 && CGFloat.random(in: 0...1) < 0.75) || (li == 1 && CGFloat.random(in: 0...1) < 0.35)
-        f.node.texture = f.sparkle ? sparkleTex : tex
-        f.node.zRotation = f.sparkle ? rnd(0, 1.05) : 0
+        f.nearCamera = li == 2
+        switch li {
+        case 0: f.node.texture = tex
+        case 1: f.node.texture = clumpTex
+        default: f.node.texture = softSnowTex
+        }
+        f.node.zRotation = rnd(0, 2 * .pi)
+        f.spin = rnd(-1.9, 1.9)
         f.baseAlpha = CGFloat.random(in: L.alpha)
-        // visual size only (physics / pile growth still use f.size): bigger, richer ❄️ crystals
-        let visual = f.size * 2.2 * (f.sparkle ? 1.95 : 1.25)
-        f.baseVisualSize = visual
+        f.baseVisualSize = f.size * CGFloat.random(in: L.visualScale)
         f.node.zPosition = L.z
         let spawnY = y ?? size.height + rnd(2, 30)
         f.node.position = CGPoint(x: rnd(-40, size.width + 40), y: spawnY)
-        applyVerticalFade(to: f, atY: spawnY)
+        styleSnowflake(f)
     }
+
+    private var clumpBudget: Int { max(0, (Cfg.saveBattery ? 320 : Cfg.maxClumps) - activeClumps) }
 
     func spawnClump(at p: CGPoint, vel: CGVector, sourceID: Int,
                     canSettle: Bool = false, settleBelowY: CGFloat = .greatestFiniteMagnitude,
-                    discardOnLanding: Bool = false) {
+                    discardOnLanding: Bool = false, snowLoad: CGFloat = 3.6) {
+        guard clumpBudget > 0 else { return }
         let f = obtain()
+        activeClumps += 1
         f.isClump = true
-        f.sparkle = false
-        f.node.texture = tex
-        f.node.zRotation = 0
+        f.node.texture = clumpTex
+        f.node.zRotation = rnd(0, 2 * .pi)
+        f.spin = rnd(-8, 8)
+        f.snowLoad = snowLoad
+        f.rebounds = 0
         f.inFront = false
-        f.size = rnd(2.5, 5)
+        f.size = discardOnLanding ? rnd(1.8, 5) : min(13, 4 + snowLoad.squareRoot() * rnd(0.85, 1.6))
         f.vel = vel
         f.ignoreID = sourceID
         f.ignoreUntil = t + 0.35
         f.canSettle = canSettle
         f.settleBelowY = settleBelowY
         f.discardOnLanding = discardOnLanding
-        f.node.alpha = 0.95
-        f.baseAlpha = 0.95
-        let visual = f.size * 2.2
-        f.baseVisualSize = visual
-        f.node.size = CGSize(width: visual, height: visual)
+        f.node.alpha = discardOnLanding ? rnd(0.32, 0.74) : rnd(0.85, 1)
+        f.node.size = CGSize(width: f.size * rnd(0.68, 1.26), height: f.size * rnd(0.55, 1.03))
         f.node.zPosition = 6
         f.node.position = p
     }
 
-    // Turn a pile into falling clumps; vel is the window's velocity, so faster drags fling snow farther
-    func release(_ p: Pile, vel: CGVector, id: Int) {
-        let fling = CGVector(dx: max(-900, min(900, vel.dx * 0.5)),
-                             dy: max(-300, min(500, vel.dy * 0.4)))
-        // Snowballs and intact snowmen sitting on this surface drop smoothly onto whatever lies below
-        for b in balls where b.pile === p {
-            b.drop(vel: CGVector(dx: fling.dx * 0.35 + rnd(-20, 20),
-                                 dy: max(-60, min(140, fling.dy * 0.25)) + rnd(10, 45)),
-                   keepStack: true, burst: false)
+    func release(_ p: Pile, vel: CGVector, id: Int, fraction: CGFloat = 1) {
+        let fling = CGVector(dx: max(-540, min(540, vel.dx * 0.65)),
+                             dy: max(-240, min(400, vel.dy * 0.6)))
+        for b in balls where b.pile === p && (fraction >= 0.6 || (b.r < 12 && abs(fling.dx) > 145)) {
+            b.drop(vel: CGVector(dx: fling.dx * 0.62 + rnd(-25, 25), dy: fling.dy * 0.45 + rnd(16, 48)),
+                   keepStack: true)
         }
-        let total = p.total
-        guard total > 0.5 else { p.clear(); return }
-        let budget = CGFloat(max(0, Cfg.maxClumps - flakes.count + Cfg.targetFlakes))
-        let k = min(1, budget / max(1, total / 3.5))
-        for c in 0..<p.count where p.h[c] > 0.6 {
-            var amount = p.h[c] / 3.5 * k
-            while amount > 0 {
-                if amount < 1 && CGFloat.random(in: 0...1) > amount { break }
-                spawnClump(at: CGPoint(x: p.colX(c) + rnd(-1.5, 1.5), y: p.topY + rnd(0, p.h[c])),
-                           vel: CGVector(dx: fling.dx + rnd(-40, 40), dy: fling.dy + rnd(10, 80)),
-                           sourceID: id, canSettle: true, settleBelowY: p.topY)
-                amount -= 1
+        let budget = min(Cfg.saveBattery ? 64 : 150, clumpBudget)
+        if budget > 0 {
+            let span = max(2, (p.count + budget - 1) / budget)
+            for start in stride(from: 0, to: p.count, by: span) {
+                let columns = start..<min(p.count, start + span)
+                let share = min(1, fraction * (fraction == 1 ? 1 : rnd(0.45, 1.50)))
+                var load: CGFloat = 0, weightedX: CGFloat = 0, weightedY: CGFloat = 0
+                for c in columns where !p.occ[c] {
+                    let take = p.h[c] * share
+                    load += take
+                    weightedX += p.colX(c) * take
+                    weightedY += (p.h[c] - take * 0.5) * take
+                }
+                guard load > 0.36 else { continue }
+                for c in columns where !p.occ[c] { p.h[c] *= 1 - share }
+                p.dirty = true
+                let origin = CGPoint(x: weightedX / load, y: p.topY + weightedY / load)
+                let launch = CGVector(dx: fling.dx + rnd(-65, 65), dy: fling.dy + rnd(-28, 77))
+                spawnClump(at: origin, vel: launch, sourceID: id, canSettle: true,
+                           settleBelowY: p.topY, snowLoad: load)
             }
         }
-        p.clear()
+        if fraction == 1 { p.clear() }
     }
 
     // MARK: Per-frame update
@@ -436,10 +479,11 @@ final class SnowScene: SKScene {
             pollWindows(dt: pollAcc)
             pollAcc = 0
         }
-        let pointer = hearth.frostOn ? NSEvent.mouseLocation : nil
-        let localPointer = pointer.map { CGPoint(x: $0.x - (view?.window?.frame.minX ?? 0),
-                                                 y: $0.y - (view?.window?.frame.minY ?? 0)) }
-        hearth.step(time: t, pointer: localPointer)
+        let pointer = NSEvent.mouseLocation
+        let origin = view?.window?.frame.origin ?? .zero
+        let mouse = CGPoint(x: pointer.x - origin.x, y: pointer.y - origin.y)
+        if frost.isEnabled { frost.brush(at: mouse) }
+        if snowfallEnabled { weatherEffects.step(dt, time: t, in: size, weather: weather) }
         stepGarlands(dt)
         stepFlakes(dt)
         stepSantaGifts(dt)
@@ -447,14 +491,21 @@ final class SnowScene: SKScene {
         stepBuddies(dt)
         stepMeteor(dt)
         stepDockHoverShake()
-        updateMouseCapture()
+        let overPanel = (NSApp.delegate as? AppDelegate)?.isPointOverSettings(pointer) ?? false
         if Cfg.snowballsEnabled {
-            if let b = dragBall { stepDrag(b, dt) } else { updateRolling() }
+            if let b = dragBall {
+                lastRollMouse = nil
+                stepDrag(b, dt)
+            } else {
+                updateRolling(dt, at: mouse, engaged: !overPanel && NSEvent.pressedMouseButtons == 0)
+            }
         } else {
             dragBall = nil
             activeBall = nil
+            lastRollMouse = nil
         }
         stepBalls(dt)
+        updateMouseCapture(at: mouse, overPanel: overPanel)
         if cleanupActive {
             stepCleanup(dt)
         } else {
@@ -479,7 +530,7 @@ final class SnowScene: SKScene {
     func giftAt(_ m: CGPoint) -> Int? {
         for i in droppedGifts.indices.reversed() {
             let g = droppedGifts[i]
-            guard !g.claimed else { continue }
+            guard !g.claimed, !g.fadeStarted, !g.node.isHidden else { continue }
             let dx = m.x - g.node.position.x
             let dy = m.y - g.node.position.y
             if dx * dx + dy * dy <= 22 * 22 { return i }
@@ -487,10 +538,8 @@ final class SnowScene: SKScene {
         return nil
     }
 
-    func updateMouseCapture() {
+    func updateMouseCapture(at m: CGPoint, overPanel: Bool) {
         guard let w = view?.window else { return }
-        let m = NSEvent.mouseLocation
-        let overPanel = (NSApp.delegate as? AppDelegate)?.isPointOverSettings(m) ?? false
         let hitBall = Cfg.snowballsEnabled && ballAt(m) != nil
         let hitBuddy = buddyAt(m) != nil
         let hitGift = giftAt(m) != nil
@@ -695,7 +744,7 @@ final class SnowScene: SKScene {
             // Let go: drops intact (even a full snowman) and lands on any lower window / Dock / ground
             b.drop(vel: CGVector(dx: max(-600, min(600, dragVel.dx * 0.5)),
                                  dy: max(-400, min(400, dragVel.dy * 0.5))),
-                   keepStack: true, burst: false)
+                   keepStack: true, thrownByPlayer: true)
         }
     }
 
@@ -711,7 +760,6 @@ final class SnowScene: SKScene {
         b.specks.zRotation -= (target.x - b.x) / b.r
         b.x = target.x
         b.y = target.y
-        lastMouse = NSEvent.mouseLocation
     }
 
     /// A ball dropped just above another ball (that isn't already a full snowman) gets stacked on it
@@ -842,7 +890,7 @@ final class SnowScene: SKScene {
         // stops rolling as soon as the cursor rises above the thin snow band, which makes pushing jerky.
         for b in balls where !b.falling && !b.dragging && !b.node.isHidden && b.below == nil {
             guard let p = b.pile, abs(m.x - b.x) < b.r + 8 else { continue }
-            if m.y >= p.topY - 6 && m.y <= p.topY + 2 * b.r + 8 { return p }
+            if m.y >= p.topY - 6 && m.y <= b.y + b.r + 8 { return p }
         }
         if let d = dockPile, mouseOver(d, m) { return d }
         if let dr = dockRect, dr.contains(m) { return nil }
@@ -854,96 +902,111 @@ final class SnowScene: SKScene {
         return nil
     }
 
-    func updateRolling() {
-        let m = NSEvent.mouseLocation     // same coordinates as the scene (origin bottom-left of main screen)
-        let dx = m.x - lastMouse.x
-        lastMouse = m
-
-        // If cursor is actively pushing a ball across a window/Dock edge, keep the push alive past the rim
-        let p: Pile
-        if let cur = activeBall, let cp = cur.pile, !cur.falling, above(cur) == nil,
-           abs(m.y - cp.topY) < max(42, cur.r * 2 + 12), abs(m.x - (cur.x - dx)) < cur.r + 36 {
-            p = cp
-        } else if let found = surfaceUnderMouse(m) {
-            p = found
-        } else {
+    func updateRolling(_ dt: CGFloat, at m: CGPoint, engaged: Bool) {
+        guard engaged else {
             activeBall = nil
+            lastRollMouse = nil
             return
         }
-        guard abs(dx) > 0.2 else { return }
+        let previous = lastRollMouse ?? m
+        lastRollMouse = m
+        guard dt > 0 else { return }
 
-        // Keep rolling the current ball, pick up a resting one under the mouse, or start a new one
-        if let b = activeBall, b.pile === p, above(b) == nil, abs(b.x - (m.x - dx)) < b.r + 32 {
-            // keep it
-        } else if let b = balls.first(where: { !$0.falling && $0.pile === p && abs($0.x - m.x) < $0.r + 10 }) {
-            guard above(b) == nil else { activeBall = nil; return }   // don't roll the bottom of a snowman
-            activeBall = b
-        } else if let c = p.col(at: m.x), !p.occ[c], p.h[c] > 1.5 {
-            let b = Snowball(body: ballTex!, specks: speckTex!)
-            b.x = m.x
-            b.pile = p
-            b.y = p.topY + b.r - 1.5
-            b.layout()
-            world.addChild(b.node)
-            balls.append(b)
-            activeBall = b
+        if let ball = activeBall, let pile = ball.pile, !ball.falling, !ball.node.isHidden, above(ball) == nil,
+           abs(m.y - pile.topY) < max(42, ball.y - pile.topY + ball.r + 14) {
+            // Keep pushing past the rim so the ball can roll off the ledge.
+            rollTowardCursor(ball, on: pile, x: m.x, dt: dt)
+            return
+        }
+        activeBall = nil
+
+        let dx = m.x - previous.x
+        let dy = m.y - previous.y
+        guard abs(dx) >= max(0.1, abs(dy)) else { return }
+
+        // A fast sweep can cross a snow patch between two pointer samples.
+        let steps = max(1, min(32, Int(ceil(abs(dx) / Cfg.colW))))
+        for step in 0...steps {
+            let progress = CGFloat(step) / CGFloat(steps)
+            let point = CGPoint(x: previous.x + dx * progress, y: previous.y + dy * progress)
+            guard let pile = surfaceUnderMouse(point) else { continue }
+            if let ball = balls.first(where: { !$0.falling && !$0.dragging && !$0.node.isHidden &&
+                $0.pile === pile && abs($0.x - point.x) < $0.r + 10 }) {
+                guard above(ball) == nil else { return }
+                activeBall = ball
+                rollTowardCursor(ball, on: pile, x: m.x, dt: dt)
+                return
+            }
+            guard let column = pile.col(at: point.x), !pile.occ[column], pile.h[column] > 0.5,
+                  let ballTex, let speckTex else { continue }
+            let ball = Snowball(body: ballTex, specks: speckTex)
+            ball.x = point.x
+            ball.pile = pile
+            ball.y = pile.surface(column) + ball.r
+            ball.layout()
+            world.addChild(ball.node)
+            balls.append(ball)
+            activeBall = ball
             trimBalls()
-        } else {
-            activeBall = nil
+            rollTowardCursor(ball, on: pile, x: m.x, dt: dt)
             return
-        }
-        guard let b = activeBall else { return }
-
-        let oldX = b.x
-        if p === ground {
-            let lo = p.minX + b.r, hi = p.minX + p.width - b.r
-            let newX = lo < hi ? min(max(m.x, lo), hi) : b.x
-            let moved = newX - b.x
-            guard abs(moved) > 0.01 else { return }
-            roll(b, on: p, to: newX)
-            push(from: b, oldX: oldX, dir: moved > 0 ? 1 : -1, on: p)
-        } else {
-            // Window & Dock surfaces: allow rolling right off the left/right edges!
-            let rollX = min(max(m.x, p.minX - 2), p.minX + p.width + 2)
-            let moved = rollX - b.x
-            let dir: CGFloat = abs(moved) > 0.01 ? (moved > 0 ? 1 : -1) : (dx > 0 ? 1 : -1)
-            if abs(moved) > 0.01 {
-                roll(b, on: p, to: rollX)
-                push(from: b, oldX: oldX, dir: dir, on: p)
-            }
-            if m.x < p.minX + 1 || m.x > p.minX + p.width - 1 {
-                let offLeft = m.x < p.minX + 1
-                b.x = offLeft ? (p.minX - 2) : (p.minX + p.width + 2)
-                activeBall = nil
-                let vx = max(-220, min(220, dx * 20)) + (offLeft ? -45 : 45)
-                b.drop(vel: CGVector(dx: vx, dy: 8), keepStack: true, burst: false)
-            }
         }
     }
 
-    /// Roll a ball to newX: it picks up snow from the columns it passes over and grows
-    func roll(_ b: Snowball, on p: Pile, to newX: CGFloat) {
-        let moved = newX - b.x
-        guard abs(moved) > 0.01 else { return }
-        if b.r < Cfg.ballMaxRadius {
-            var collected: CGFloat = 0
-            let from = min(b.x, newX) - b.r * 0.8
-            let to = max(b.x, newX) + b.r * 0.8
-            let frac = min(0.6, 0.6 * abs(moved) / (1.6 * b.r))
-            if let c0 = p.col(at: max(from, p.minX)), let c1 = p.col(at: min(to, p.minX + p.width - 0.1)), c0 <= c1 {
-                for c in c0...c1 where !p.occ[c] {
-                    let take = p.h[c] * frac
-                    p.h[c] -= take
-                    collected += take
-                }
-                p.dirty = true
+    private func rollTowardCursor(_ b: Snowball, on p: Pile, x: CGFloat, dt: CGFloat) {
+        let oldX = b.x
+        let margin = p === ground ? b.r : -2
+        let target = min(max(x, p.minX + margin), p.minX + p.width - margin)
+        let rollX = oldX + (target - oldX) * (1 - exp(-42 * dt))
+        let moved = rollX - oldX
+        let speed = max(-320, min(320, moved / dt))
+        b.slideVx += (speed - b.slideVx) * (1 - exp(-24 * dt))
+        if abs(moved) > 0.01 {
+            roll(b, on: p, to: rollX)
+            guard !b.falling else { return }
+            if abs(b.x - oldX) > 0.01 {
+                push(from: b, oldX: oldX, dir: moved > 0 ? 1 : -1, on: p)
             }
+        }
+        if p !== ground && p.col(at: b.x) == nil {
+            activeBall = nil
+            b.drop(vel: CGVector(dx: b.slideVx + (b.x < p.minX ? -35 : 35), dy: 8), keepStack: true)
+        }
+    }
+
+    /// Roll across the snow, growing the ball up to its maximum radius.
+    func roll(_ b: Snowball, on p: Pile, to targetX: CGFloat) {
+        let travel = targetX - b.x
+        guard abs(travel) > 0.01 else { return }
+        let contact = rollingBuddyContact(for: b, on: p, travel: travel)
+        let newX = contact?.x ?? targetX
+        let moved = newX - b.x
+        var collected: CGFloat = 0
+        let from = min(b.x, newX) - b.r * 0.8
+        let to = max(b.x, newX) + b.r * 0.8
+        let frac = 1 - exp(-0.42 * abs(moved) / b.r)
+        if let c0 = p.col(at: max(from, p.minX)), let c1 = p.col(at: min(to, p.minX + p.width - 0.01)), c0 <= c1 {
+            for c in c0...c1 where !p.occ[c] {
+                let take = p.h[c] * frac
+                p.h[c] -= take
+                collected += take
+            }
+        }
+        if collected > 0 {
+            p.dirty = true
             // Ball area grows by the snow area it picked up
-            let area = CGFloat.pi * b.r * b.r + collected * Cfg.colW * 0.8
+            let area = CGFloat.pi * b.r * b.r + collected * Cfg.colW
             b.r = min(Cfg.ballMaxRadius, (area / .pi).squareRoot())
+        }
+        if collected > 0.7, abs(moved) > 2, let c = p.col(at: newX) {
+            spawnClump(at: CGPoint(x: newX, y: p.surface(c)), vel: CGVector(dx: rnd(-24, 24), dy: rnd(32, 69)),
+                       sourceID: -3, discardOnLanding: true)
         }
         b.x = newX
         b.specks.zRotation -= moved / b.r     // roll
+        if let contact {
+            reactToRolledSnowball(contact.buddy, ball: b, on: p, direction: travel > 0 ? 1 : -1)
+        }
     }
 
     /// The moving ball pushes any ball it touches in front of it; that ball can push the next one, and so on.
@@ -965,6 +1028,7 @@ final class SnowScene: SKScene {
                 o.drop(vel: CGVector(dx: dir * 140, dy: 25), keepStack: true, burst: false)
             } else {
                 roll(o, on: p, to: need)
+                if o.falling { break }
             }
             pusher = o
         }
@@ -996,6 +1060,7 @@ final class SnowScene: SKScene {
     }
 
     func stepBalls(_ dt: CGFloat) {
+        let settleBlend = 1 - exp(-32 * dt)
         var i = balls.count - 1
         while i >= 0 {
             let b = balls[i]
@@ -1011,18 +1076,34 @@ final class SnowScene: SKScene {
                     b.decor?.removeFromParent(); b.decor = nil
                 }
                 b.node.zPosition = 6.5
-                let prevBottom = b.y - b.r
+                let previous = CGPoint(x: b.x, y: b.y)
                 b.vel.dy -= Cfg.gravity * dt
                 b.x += b.vel.dx * dt
                 b.y += b.vel.dy * dt
                 if b.decor == nil && above(b) == nil {
                     b.specks.zRotation -= b.vel.dx * dt / b.r
                 }
-                if b.vel.dy < 0, let p = landingSurface(x: b.x, from: prevBottom, to: b.y - b.r) {
-                    let fallDist = b.dropStartY - (p.topY + b.r)
+                let landing = b.vel.dy < 0 ? snowContact(from: CGPoint(x: previous.x, y: previous.y - b.r),
+                                                         to: CGPoint(x: b.x, y: b.y - b.r)) : nil
+                if b.thrownByPlayer && b.vel.dy < 0 && b.decor == nil && above(b) == nil {
+                    let end = landing.map { CGPoint(x: $0.x, y: $0.pile.surface($0.col) + b.r) }
+                        ?? CGPoint(x: b.x, y: b.y)
+                    if let contact = thrownBuddyContact(from: previous, to: end, radius: b.r),
+                       reactToThrownSnowball(contact.buddy, ball: b, at: contact.point) {
+                        b.layout()
+                        i -= 1
+                        continue
+                    }
+                }
+                if let (p, c, x) = landing {
+                    b.thrownByPlayer = false
+                    let surface = p.surface(c)
+                    let fallDist = b.dropStartY - (surface + b.r)
+                    b.x = x
+                    b.y = surface + b.r
                     let shouldShatter: Bool = {
                         if b.burstOnLand || b.shooter != nil { return true }
-                        if p === ground { return true }
+                        if p === ground { return fallDist > 150 || abs(b.vel.dy) > 550 }
                         if p === dockPile { return fallDist > 95 || abs(b.vel.dy) > 250 }
                         return false
                     }()
@@ -1046,7 +1127,7 @@ final class SnowScene: SKScene {
                         b.pile = p
                         b.slideVx = max(-170, min(170, b.vel.dx * 0.42))
                         b.vel = .zero
-                        b.y = p.topY + b.r - 1.5
+                        b.y = surface + b.r - 0.5
                         for (idx, x) in stack(from: b).enumerated() { x.node.zPosition = 6.5 + CGFloat(idx) * 0.3 }
                         for _ in 0..<5 {
                             spawnClump(at: CGPoint(x: b.x + rnd(-b.r, b.r), y: p.topY + 2),
@@ -1088,27 +1169,39 @@ final class SnowScene: SKScene {
                     b.node.isHidden = under.node.isHidden
                 }
             } else if let p = b.pile {
-                if abs(b.slideVx) > 2 {
-                    let nextX = b.x + b.slideVx * dt
-                    if above(b) == nil && b.decor == nil { b.specks.zRotation -= (nextX - b.x) / b.r }
-                    b.x = nextX
-                    b.slideVx *= max(0, 1 - 6.5 * dt)
-                } else {
-                    b.slideVx = 0
-                }
-                if p !== ground && (b.x < p.minX || b.x > p.minX + p.width) {
-                    // Rolled past the edge of a window or Dock onto whatever is below
-                    b.drop(vel: CGVector(dx: b.slideVx, dy: 5), keepStack: true, burst: false)
-                } else {
-                    if p === ground {
-                        b.x = min(max(b.x, p.minX + b.r), p.minX + p.width - b.r)
-                    }
-                    if let c = p.col(at: b.x) {
-                        b.node.isHidden = p.occ[c]     // hidden behind a window in front
+                if b !== activeBall {
+                    if abs(b.slideVx) > 2 {
+                        let oldX = b.x
+                        let nextX = oldX + b.slideVx * dt
+                        if above(b) == nil {
+                            roll(b, on: p, to: nextX)
+                            if !b.falling && abs(b.x - oldX) > 0.01 {
+                                push(from: b, oldX: oldX, dir: b.slideVx > 0 ? 1 : -1, on: p)
+                            }
+                        } else {
+                            b.x = nextX
+                        }
+                        b.slideVx *= exp(-5.6 * dt)
                     } else {
-                        b.node.isHidden = true
+                        b.slideVx = 0
                     }
-                    b.y = p.topY + b.r - 1.5           // sits slightly sunk into the snow
+                }
+                if !b.falling {
+                    if p !== ground && p.col(at: b.x) == nil {
+                        // Rolled past the edge of a window or Dock onto whatever is below
+                        b.drop(vel: CGVector(dx: b.slideVx, dy: 5), keepStack: true, burst: false)
+                    } else {
+                        if p === ground {
+                            b.x = min(max(b.x, p.minX + b.r), p.minX + p.width - b.r)
+                        }
+                        if let c = p.col(at: b.x) {
+                            b.node.isHidden = p.occ[c]     // hidden behind a window in front
+                            let contactY = p.surface(c) + b.r - min(p.h[c], b.r * 0.36) - 0.5
+                            b.y += (contactY - b.y) * settleBlend
+                        } else {
+                            b.node.isHidden = true
+                        }
+                    }
                 }
             } else {
                 b.drop(vel: .zero)                 // lost its support (e.g. the ball below was removed)
@@ -1139,21 +1232,47 @@ final class SnowScene: SKScene {
         }
     }
 
-    /// First surface a falling ball hits between two heights: the Dock, then window tops (front to back),
-    /// then the bottom of the screen. Returns nil if it hits nothing this frame.
+    /// Returns the first surface crossed in this frame.
     func landingSurface(x: CGFloat, from top: CGFloat, to bottom: CGFloat) -> Pile? {
-        func crosses(_ p: Pile) -> Bool {
-            guard let c = p.col(at: x), !p.occ[c] else { return false }
-            let s = p.surface(c)
-            return top >= s && bottom < s
+        snowContact(from: CGPoint(x: x, y: top), to: CGPoint(x: x, y: bottom))?.pile
+    }
+
+    func snowContact(from start: CGPoint, to end: CGPoint, includeWindows: Bool = true,
+                     ignoring sourceID: Int? = nil, below ledgeY: CGFloat = .greatestFiniteMagnitude) -> (pile: Pile, col: Int, x: CGFloat)? {
+        let drop = start.y - end.y
+        guard drop > 0 else { return nil }
+        let dx = end.x - start.x
+        let minX = min(start.x, end.x), maxX = max(start.x, end.x)
+        var hit: (pile: Pile, col: Int, x: CGFloat)?
+        var highest = end.y
+        func check(_ p: Pile, id: Int) {
+            guard sourceID != id, p.topY < ledgeY - 0.5, p.topY <= start.y,
+                  let first = p.col(at: max(minX, p.minX)),
+                  let last = p.col(at: min(maxX, (p.minX + p.width).nextDown)), first <= last else { return }
+            for c in first...last where !p.occ[c] {
+                let surface = p.surface(c)
+                guard surface > highest, surface <= start.y else { continue }
+                let x = start.x + dx * ((start.y - surface) / drop)
+                guard p.col(at: x) == c else { continue }
+                highest = surface
+                hit = (p, c, x)
+            }
         }
-        if let d = dockPile, crosses(d) { return d }
-        for item in order {
-            if let p = piles[item.id], crosses(p) { return p }
+        if let d = dockPile { check(d, id: Self.dockID) }
+        if includeWindows {
+            for item in order {
+                if let p = piles[item.id] { check(p, id: item.id) }
+            }
         }
-        // The ground catches everything that reaches the bottom, even where a window covers it
-        if let g = ground, let c = g.col(at: x), bottom < g.surface(c) { return g }
-        return nil
+        if let g = ground {
+            check(g, id: -4)
+            // The floor also catches objects that start inside a bank or behind a window.
+            if hit == nil, sourceID != -4, g.topY < ledgeY - 0.5,
+               let c = g.col(at: end.x), end.y < g.surface(c) {
+                return (g, c, end.x)
+            }
+        }
+        return hit
     }
 
     /// A falling ball bursts where it lands: its snow becomes a mound on that surface, plus a puff of powder
@@ -1174,7 +1293,7 @@ final class SnowScene: SKScene {
         for _ in 0..<min(14, Int(b.r * 0.6) + 2) {
             spawnClump(at: CGPoint(x: b.x + rnd(-b.r, b.r), y: b.y - b.r * 0.5 + rnd(0, b.r * 0.5)),
                        vel: CGVector(dx: b.vel.dx * 0.2 + rnd(-90, 90), dy: rnd(60, 180)),
-                       sourceID: -3)
+                       sourceID: -3, discardOnLanding: true)
         }
     }
 
@@ -1203,7 +1322,10 @@ final class SnowScene: SKScene {
         if displays.isEmpty { displays = [myDisplay] }
         var newOrder: [(id: Int, rect: CGRect)] = []
         var foundFullscreen = false
-        if Cfg.useWindowPositions, let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
+        let info = Cfg.useWindowPositions
+            ? CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+            : nil
+        if let info {
             for w in info {
                 guard let layerN = w[kCGWindowLayer as String] as? NSNumber, layerN.intValue == 0,
                       let pidN = w[kCGWindowOwnerPID as String] as? NSNumber, pidN.int32Value != myPID,
@@ -1236,6 +1358,7 @@ final class SnowScene: SKScene {
 
         if foundFullscreen != hasFullscreenApp {
             hasFullscreenApp = foundFullscreen
+            spaceGraceUntil = t + 1.0
             onFullscreenChange?(foundFullscreen)
         }
 
@@ -1249,7 +1372,6 @@ final class SnowScene: SKScene {
             if !spaceSwitching { release(pile, vel: .zero, id: id) }
             pile.remove()
             piles[id] = nil
-            lastRect[id] = nil
         }
 
         if Cfg.snowOnWindows {
@@ -1264,80 +1386,99 @@ final class SnowScene: SKScene {
                 let id = item.id, r = item.rect
                 let pileMinX = r.minX + winInset
                 let pileW = max(24, r.width - winInset * 2)
-                if let pile = piles[id], let old = lastRect[id] {
-                    if spaceSwitching {
-                        pile.minX = pileMinX
-                        pile.topY = r.maxY
-                    } else if abs(old.width - r.width) > 0.5 {
-                        // Width changed: drop the snow and start a new pile
-                        release(pile, vel: .zero, id: id)
-                        pile.remove()
-                        piles[id] = Pile(minX: pileMinX, topY: r.maxY, width: pileW, maxH: Cfg.windowPileMax, parent: world)
-                    } else if abs(old.minX - r.minX) > 0.3 || abs(old.maxY - r.maxY) > 0.3 {
-                        // Window dragged: fling the snow off
-                        let v = CGVector(dx: (r.minX - old.minX) / dt, dy: (r.maxY - old.maxY) / dt)
-                        pile.minX = pileMinX
-                        pile.topY = r.maxY
-                        release(pile, vel: v, id: id)
-                        // Fast window yank or buddy/gift/tree stranded past the edge: drop onto whatever is below
-                        let speed = hypot(v.dx, v.dy)
-                        for buddy in buddies where buddy.windowPile === pile && !buddy.falling {
-                            if buddy.x < pileMinX + 12 || buddy.x > pileMinX + pileW - 12 || speed > 260 {
-                                buddy.windowPile = nil
-                                buddy.falling = true
-                                buddy.vx = max(-220, min(220, v.dx * 0.25))
-                                buddy.vy = max(0, min(160, v.dy * 0.2))
-                            }
-                        }
-                        for g in droppedGifts where g.resting && g.restingPile === pile {
-                            if g.node.position.x < pileMinX + 6 || g.node.position.x > pileMinX + pileW - 6 || speed > 220 {
-                                g.resting = false
-                                g.bounced = false
-                                g.restingPile = nil
-                                g.node.isHidden = false
-                                g.vel = CGVector(dx: max(-180, min(180, v.dx * 0.2)), dy: 20)
-                            }
-                        }
-                        for tr in trees where !tr.falling && !tr.removing && tr.windowPile === pile {
-                            if speed > 320 {
-                                tr.windowPile = nil
-                                tr.node.isHidden = false
-                                tr.falling = true
-                                tr.vx = max(-160, min(160, v.dx * 0.2))
-                                tr.vy = 40
-                            }
-                        }
-                    }
+                if let pile = piles[id] {
+                    moveWindowPile(pile, id: id, minX: pileMinX, topY: r.maxY, width: pileW,
+                                   dt: dt, canShake: !spaceSwitching)
                 } else {
                     piles[id] = Pile(minX: pileMinX, topY: r.maxY, width: pileW, maxH: Cfg.windowPileMax, parent: world)
                 }
-                lastRect[id] = r
             }
         }
         order = Cfg.snowOnWindows ? newOrder : []
 
-        // 鼠标靠近底部程序坞时加密轮询（~11Hz），让 Dock 放大时圣诞树与积雪丝滑跟随
-        dockAcc += dt
-        let dockPollInterval: CGFloat = NSEvent.mouseLocation.y < 150 ? 0.09 : 0.45
-        if dockAcc >= dockPollInterval {
-            dockAcc = 0
-            if Cfg.snowOnDock || Cfg.christmasTreesEnabled || Cfg.dockBuddyEnabled { updateDock() }
+        if Cfg.snowOnDock || Cfg.christmasTreesEnabled || Cfg.dockBuddyEnabled {
+            // Check visibility in every existing window snapshot. Dock geometry is slower to fetch.
+            dockIsHidden = info.map { !DockTracker.isVisible(on: myDisplay, in: $0) } ?? false
+            dockAcc += dt
+            let dockPollInterval: CGFloat = NSEvent.mouseLocation.y < 150 ? 0.09 : 0.45
+            if dockIsHidden {
+                dockAcc = 1
+                if dockRect != nil { applyDockFrame(nil) }
+            } else if dockAcc >= dockPollInterval {
+                updateDock()
+            }
         }
 
         computeOcclusion()
-        syncWindowGarlands()
         for p in piles.values { p.redraw() }
         dockPile?.redraw()
         ground?.redraw()
     }
 
-    func updateDock() {
-        dockTracker.fetchFrame { [weak self] frame in
-            self?.applyDockFrame(frame)
+    func moveWindowPile(_ pile: Pile, id: Int, minX: CGFloat, topY: CGFloat, width: CGFloat,
+                        dt: CGFloat, canShake: Bool) {
+        let oldMinX = pile.minX
+        let oldWidth = pile.width
+        let resizing = abs(width - oldWidth) > 0.5
+        let dx = resizing ? 0 : minX - oldMinX
+        let dy = topY - pile.topY
+        let moving = resizing || dx != 0 || dy != 0
+        let velocity = canShake && !resizing && dt > 0 ? CGVector(dx: dx / dt, dy: dy / dt) : .zero
+        let shake = pile.shake(velocity: velocity, at: t, enabled: canShake && !resizing)
+        guard moving || shake != nil else { return }
+        if resizing {
+            pile.resize(minX: minX, width: width)
+        } else {
+            pile.minX = minX
+        }
+        pile.topY = topY
+
+        for b in balls where b.pile === pile {
+            b.x += dx
+            b.y += dy
+            if pile.col(at: b.x) == nil { b.drop(vel: .zero, keepStack: true) }
+        }
+        if let shake { release(pile, vel: shake.fling, id: id, fraction: shake.fraction) }
+
+        let flingX = shake.map { max(-220, min(220, $0.fling.dx * 0.3)) } ?? 0
+        let hardShake = (shake?.fraction ?? 0) > 0.46
+        for buddy in buddies where buddy.windowPile === pile && !buddy.falling {
+            buddy.x += dx
+            buddy.y += dy
+            if hardShake || pile.col(at: buddy.x) == nil {
+                buddy.windowPile = nil
+                buddy.falling = true
+                buddy.vx = flingX
+                buddy.vy = 30
+            }
+        }
+        for g in droppedGifts where g.resting && g.restingPile === pile {
+            // Preserve where the gift sits along the ledge when either edge moves.
+            let offset = (g.node.position.x - oldMinX) / oldWidth
+            g.node.position.x = pile.minX + offset * pile.width
+            g.node.position.y += dy
+            if hardShake || pile.col(at: g.node.position.x) == nil {
+                g.resumeFalling(velocity: CGVector(dx: flingX, dy: 20))
+            }
+        }
+        for tr in trees where !tr.falling && !tr.removing && tr.windowPile === pile && hardShake {
+            tr.windowPile = nil
+            tr.node.isHidden = false
+            tr.falling = true
+            tr.vx = flingX
+            tr.vy = 40
         }
     }
 
-    func applyDockFrame(_ f: CGRect?) {
+    private func updateDock() {
+        dockTracker.fetchFrame { [weak self] frame in
+            guard let self, !self.dockIsHidden else { return }
+            self.dockAcc = 0
+            self.applyDockFrame(frame)
+        }
+    }
+
+    private func applyDockFrame(_ f: CGRect?) {
         guard Cfg.snowOnDock || Cfg.christmasTreesEnabled || Cfg.dockBuddyEnabled else { return }
         var r: CGRect? = nil
         var glass: CGRect? = nil
@@ -1353,7 +1494,7 @@ final class SnowScene: SKScene {
                 }
             }
             let glassBottomY = max(5.0, rawBottomY + 5.0)
-            if f.width > f.height && rawBottomY < 40 && glassTopY > 12 {
+            if f.midX >= 0 && f.midX < size.width && f.width > f.height && rawBottomY < 40 && glassTopY > 12 {
                 let gRect = CGRect(x: f.minX, y: glassBottomY, width: f.width, height: max(12, glassTopY - glassBottomY))
                 // 鼠标悬停在 Dock 上触发图标放大时，若未开启“Dock 放大震落积雪”，保持积雪宽度稳定不裁边
                 if !Cfg.dockHoverDropSnow, dockRect != nil, dockGlassRect != nil {
@@ -1373,7 +1514,7 @@ final class SnowScene: SKScene {
                 r = CGRect(x: gRect.minX + snowInset, y: gRect.minY,
                            width: max(60, gRect.width - snowInset * 2), height: gRect.height)
             }
-        } else if let screen = NSScreen.screens.first {
+        } else if !dockIsHidden, let screen = NSScreen.screens.first {
             let reserved = screen.visibleFrame.minY - screen.frame.minY
             if reserved > 20 {
                 let width = size.width * 0.65
@@ -1392,7 +1533,16 @@ final class SnowScene: SKScene {
         // Dock 尺寸变化（应用放大/打开新应用）：若开启“Dock 放大震落积雪”，将 Dock 积雪与所有雪球/雪人向上震散；关闭则平滑保留
         let prevDockPile = dockPile
         if let p = prevDockPile {
-            if Cfg.dockHoverDropSnow || r == nil || !Cfg.snowOnDock {
+            if dockIsHidden {
+                // Losing the Dock should remove its snow quietly, even with magnification shake enabled.
+                for b in balls where b.pile === p { b.drop(vel: .zero, keepStack: true) }
+                for b in buddies where b.prefersDock && b.windowPile == nil && b.y > 2 && !b.falling
+                    && b.wallSide == 0 && b.ladderNode == nil && b !== draggedBuddy {
+                    b.vx = 0
+                    b.vy = 0
+                    b.falling = true
+                }
+            } else if Cfg.dockHoverDropSnow || r == nil || !Cfg.snowOnDock {
                 // 震落全部 Dock 积雪以及停在 Dock 上的所有雪球与雪人（含三层雪人上层球）
                 let shakeVel = Cfg.dockHoverDropSnow ? CGVector(dx: rnd(-70, 70), dy: 210) : .zero
                 for b in balls where !b.falling && !b.dragging && base(of: b).pile === p {
@@ -1436,7 +1586,6 @@ final class SnowScene: SKScene {
                 }
                 if o != p.occ[c] {
                     p.occ[c] = o
-                    if o { p.h[c] = 0 }
                     p.dirty = true
                 }
             }
@@ -1464,22 +1613,24 @@ final class SnowScene: SKScene {
                 for item in order where item.rect.contains(pt) { o = true; break }
                 if o != g.occ[c] {
                     g.occ[c] = o
-                    if o { g.h[c] = 0 }
                     g.dirty = true
                 }
             }
         }
     }
 
-    /// Shrinks & softens falling flakes as they descend below the top 25% sky band (45% size & alpha at bottom)
-    @inline(__always) func applyVerticalFade(to f: Flake, atY y: CGFloat) {
-        let hNorm = max(0, min(1, y / max(1, size.height)))
-        let fadeT = min(1, hNorm / 0.75)
-        let factor = 0.45 + 0.55 * fadeT
-        let vis = f.baseVisualSize * factor
-        f.node.size = CGSize(width: vis, height: vis)
-        let tw: CGFloat = f.sparkle ? (0.62 + 0.38 * sin(t * 4.2 + f.phase * 3.0)) : 1.0
-        f.node.alpha = f.baseAlpha * factor * tw
+    @inline(__always) func styleSnowflake(_ f: Flake) {
+        let diameter = f.baseVisualSize * Cfg.flakeSizeScale
+        if f.nearCamera {
+            let smear = min(5, hypot(f.vel.dx, f.vel.dy) * 0.024)
+            f.node.zRotation = atan2(f.vel.dx, -f.vel.dy)
+            f.node.size = CGSize(width: diameter, height: diameter + smear)
+            f.node.alpha = f.baseAlpha
+        } else {
+            let flutter = 0.88 + 0.12 * sin(t * 2.5 * f.swayFreq + f.phase)
+            f.node.size = CGSize(width: diameter * flutter, height: diameter)
+            f.node.alpha = f.baseAlpha * flutter
+        }
     }
 
     func rescaleFlakeSpeeds(from oldSpeed: CGFloat, to newSpeed: CGFloat) {
@@ -1499,115 +1650,80 @@ final class SnowScene: SKScene {
         while i >= 0 {
             let f = flakes[i]
             var p = f.node.position
-            let prevY = p.y
+            var previous = p
 
             if f.isClump {
-                f.vel.dy -= Cfg.gravity * dt
-                f.vel.dx *= max(0, 1 - 1.2 * dt)
-                p.x += (f.vel.dx + Cfg.windBias * 55) * dt
+                f.vel.dy = max(-920, f.vel.dy - Cfg.gravity * (f.discardOnLanding ? 0.42 : 1) * dt)
+                f.vel.dx *= exp(-(f.discardOnLanding ? 2.2 : 0.95) * dt)
+                p.x += (f.vel.dx + wind * (f.discardOnLanding ? 0.50 : 0.18)) * dt
                 p.y += f.vel.dy * dt
+                f.node.zRotation += f.spin * dt
+                if f.discardOnLanding { f.node.alpha *= exp(-3.4 * dt) }
             } else {
-                let sway = sin(t * f.swayFreq + f.phase) * f.swayAmp
-                p.x += (wind * f.windFactor + sway) * dt
-                p.y += f.vel.dy * dt
-                if p.x < -40 { p.x += size.width + 80 } else if p.x > size.width + 40 { p.x -= size.width + 80 }
+                let flutter = sin(t * f.swayFreq + f.phase)
+                let eddy = 12 * sin(t * 0.78 + p.y * 0.011 + p.x * 0.003)
+                let airSpeed = (wind + eddy) * f.windFactor + flutter * f.swayAmp
+                f.vel.dx += (airSpeed - f.vel.dx) * (1 - exp(-3.5 * dt))
+                p.x += f.vel.dx * dt
+                p.y += f.vel.dy * (1 + 0.12 * flutter) * dt
+                if p.x < -40 || p.x > size.width + 40 {
+                    p.x += p.x < -40 ? size.width + 80 : -size.width - 80
+                    previous.x = p.x
+                }
+                f.node.zRotation += dt * f.spin
             }
 
             var gone = false
-            let deposit = !f.discardOnLanding && (f.canSettle || (!cleanupActive && t >= cleanupGraceUntil))
-            func canLand(on pile: Pile) -> Bool {
-                !f.canSettle || pile.topY < f.settleBelowY - 0.5
-            }
-            func ignores(_ id: Int) -> Bool {
-                f.isClump && f.ignoreID == id && (f.canSettle || t < f.ignoreUntil)
-            }
-            if p.y < prevY {
-                // The Dock is always in front of every window, so check it first
-                if let d = dockPile, canLand(on: d), let c = d.col(at: p.x), !ignores(SnowScene.dockID) {
-                    let s = d.surface(c)
-                    if prevY >= s && p.y < s {
-                        if deposit {
-                            d.add(at: c, amount: (f.isClump ? 1.6 : f.size * 0.16) * Cfg.dockGain)
-                            // 随风飘入 Dock 底部与桌面之间的缝隙，让缝隙与两侧地面同步均匀积起一层薄雪
-                            if !f.isClump, let g = ground, let gc = g.col(at: p.x), !g.occ[gc] {
-                                g.add(at: gc, amount: f.size * 0.15)
-                            }
+            let source = f.isClump && (f.canSettle || t < f.ignoreUntil) ? f.ignoreID : nil
+            if let (pile, c, x) = snowContact(from: previous, to: p, includeWindows: !f.inFront,
+                                              ignoring: source, below: f.settleBelowY) {
+                let surface = pile.surface(c)
+                let deposit = !f.discardOnLanding && !pile.occ[c] && (f.canSettle || (!cleanupActive && t >= cleanupGraceUntil))
+                if deposit && f.canSettle && f.rebounds == 0 && f.vel.dy < -180 && f.snowLoad > 2.5 {
+                    f.rebounds = 1
+                    f.vel.dy *= -0.24
+                    f.vel.dx *= 0.52
+                    p = CGPoint(x: x, y: surface + 0.65)
+                    f.spin *= 0.6
+                } else {
+                    if deposit {
+                        let fallLoad = f.size * (pile === dockPile ? 0.58 * Cfg.dockGain : 0.58)
+                        pile.add(at: c, amount: f.isClump ? f.snowLoad : fallLoad)
+                        if pile === dockPile && !f.isClump, let g = ground, let gc = g.col(at: x), !g.occ[gc] {
+                            g.add(at: gc, amount: f.size * 0.44)
                         }
-                        if !f.isClump { Stats.shared.addFlakeLanded() }
-                        gone = true
                     }
-                }
-                // Then check window tops, front to back
-                if !gone && !f.inFront { for item in order {
-                    guard let pile = piles[item.id] else { continue }
-                    if !canLand(on: pile) || ignores(item.id) { continue }
-                    guard let c = pile.col(at: p.x), !pile.occ[c] else { continue }
-                    let s = pile.surface(c)
-                    if prevY >= s && p.y < s {
-                        if deposit { pile.add(at: c, amount: f.isClump ? 1.6 : f.size * 0.16) }
-                        if !f.isClump { Stats.shared.addFlakeLanded() }
-                        gone = true
-                        break
-                    }
-                } }
-                // Finally the bottom of the screen (outside Dock)
-                if !gone, let g = ground, canLand(on: g), let c = g.col(at: p.x), p.y < g.surface(c) {
-                    if deposit && !g.occ[c] { g.add(at: c, amount: f.isClump ? 1.6 : f.size * 0.12) }
                     if !f.isClump { Stats.shared.addFlakeLanded() }
                     gone = true
                 }
             }
-            let landed = gone
             if !gone {
                 // Flakes that fall "behind" a window disappear
-                if !f.inFront && !f.canSettle {
+                if !f.inFront && !f.isClump {
                     for item in order where item.rect.contains(p) { gone = true; break }
                 }
                 if p.y < -20 { gone = true }
                 if f.isClump && (p.x < -80 || p.x > size.width + 80) { gone = true }
+                if f.discardOnLanding && f.node.alpha < 0.025 { gone = true }
             }
 
             if gone {
-                if landed && f.sparkle && !f.isClump {
-                    spawnSnowGlint(at: CGPoint(x: p.x, y: p.y + 1))
-                }
                 recycle(at: i)
             } else {
                 if !f.isClump {
-                    applyVerticalFade(to: f, atY: p.y)
-                    if f.sparkle { f.node.zRotation += dt * 0.5 }
+                    styleSnowflake(f)
+                    normal += 1
                 }
                 f.node.position = p
-                if !f.isClump { normal += 1 }
             }
             i -= 1
         }
 
         // Top up flakes (max 14 per frame so switching to blizzard fills the sky quickly)
-        if snowfallEnabled {
+        if snowfallEnabled && weather == .snow {
             let deficit = min(14, Cfg.effectiveTargetFlakes - normal)
             if deficit > 0 { for _ in 0..<deficit { spawnFlake() } }
         }
     }
 
-    /// Small warm-gold flash where a crystal flake touches the snow (capped so it stays cheap).
-    func spawnSnowGlint(at pt: CGPoint) {
-        guard activeGlints < 24, let bt = bulbTex else { return }
-        activeGlints += 1
-        let g = SKSpriteNode(texture: bt)
-        g.size = CGSize(width: 14, height: 14)
-        g.color = NSColor(calibratedRed: 1.0, green: 0.80, blue: 0.42, alpha: 1)
-        g.colorBlendFactor = 1
-        g.blendMode = .add
-        g.alpha = 0.9
-        g.setScale(0.35)
-        g.position = pt
-        g.zPosition = 5.3
-        world.addChild(g)
-        g.run(.sequence([
-            .group([.scale(to: 1.15, duration: 0.18), .fadeAlpha(to: 0.75, duration: 0.18)]),
-            .group([.scale(to: 0.6, duration: 0.5), .fadeOut(withDuration: 0.5)]),
-            .removeFromParent(),
-        ])) { [weak self] in self?.activeGlints -= 1 }
-    }
 }

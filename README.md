@@ -1,14 +1,18 @@
 # Hearthfall
 
-Hearthfall is an offline macOS menu-bar app for desktop snow and Christmas effects. It builds on the MIT-licensed SnowTale v1.0.0 project. The fireplace, synthetic crackle, frost, snow globe, and app icon are original to this fork. The cabin backdrop is drawn in Swift, and five built-in instrumentals are synthesized from editable notes during the build.
+Hearthfall is an offline macOS menu-bar app for desktop snow and Christmas effects. It builds on the MIT-licensed SnowTale v1.0.0 project. The frost, app icon, and desktop weather artwork are original to this fork. The cabin backdrop is drawn in Swift. The five built-in songs are Kevin MacLeod's original recordings, stored as local MP3 audio.
 
-Click the snowflake to open the controls. Turn on Frost and sweep the pointer through it. Toggle Frost off and on to reset it. Crackle starts only when selected while the fireplace is on.
+Click the snowflake to open the controls and choose a weather mode. Turn on Frost and sweep the pointer through it. Toggle Frost off and on to reset it.
+
+Move a window gently to carry its snow with it, or shake it to send clumps tumbling onto the ledges below. Sweep the pointer sideways through settled snow to roll a snowball. Roll it toward a cartoon buddy or drop it from above to see how they play. Drag and stack three snowballs to build a snowman.
 
 ## Privacy
 
-The Apple App Sandbox blocks incoming and outgoing network connections. The app uses no Accessibility, Input Monitoring, or Screen Recording permissions. Its overlay uses pointer position and can read window bounds and limited window metadata to place effects. Turn off **Privacy… → Use window positions for snow and lights** to stop querying other apps' windows. This also disables automatic detection of full-screen windows.
+The Apple App Sandbox blocks incoming and outgoing network connections. The app uses no Accessibility, Input Monitoring, or Screen Recording permissions. Its overlay uses pointer position and can read window bounds and limited window metadata to place effects. Turn off **Privacy… → Use window positions for snow** to stop querying other apps' windows. This also disables automatic detection of full-screen windows.
 
 Snowflake, snowman, and plow counts live in memory while the app runs. The privacy preference and access bookmarks for explicitly imported songs stay in the app's local macOS container. Music file access is read-only. Open at Login is opt-in through macOS.
+
+The bundled recordings contain only the original MP3 audio frames. The build checks the five files against their reviewed SHA-256 hashes before signing the app. Playback reads the files from the signed bundle.
 
 The build verifies the bundle signature and checks that App Sandbox and Hardened Runtime are enabled for both architectures. It fails if a permission outside the current allowlist is added. Run `./scripts/check-privacy.py` by itself for a source entitlement check, or pass a signed app bundle to verify the build too.
 
@@ -22,4 +26,4 @@ The build uses the macOS SDK and standard Python library. Building and using the
 
 SnowTale's MIT License grants permission to use, modify, and redistribute its source at no charge. Keep the upstream copyright and license notices with any distributed copies. [Upstream license](https://github.com/zeyu-snowtale/SnowTale/blob/v1.0.0/LICENSE)
 
-The original cabin illustration is in [WinterBackdrop.swift](Sources/WinterBackdrop.swift), and the instrumentals are in [make-music.py](scripts/make-music.py). The earlier photo and recordings are credited in [LICENSE](LICENSE) for historical copies.
+The cabin illustration is in [WinterBackdrop.swift](Sources/WinterBackdrop.swift). The bundled recordings and earlier cabin photo are credited in [LICENSE](LICENSE).

@@ -27,11 +27,10 @@ enum PanelTheme {
     }()
 }
 
-/// 面板顶部的精致圣诞彩灯串 + 柔和星夜极光背景层（纯 CALayer 绘制，零卡顿）
+/// The settings panel's gradient backdrop and top glow.
 final class PanelBackdropView: NSView {
     private let grad = CAGradientLayer()
     private let glowTop = CAGradientLayer()
-    private let garlandLayer = CALayer()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -61,7 +60,6 @@ final class PanelBackdropView: NSView {
         glowTop.endPoint = CGPoint(x: 0.5, y: 0.0)
         layer?.addSublayer(glowTop)
 
-        layer?.addSublayer(garlandLayer)
         translatesAutoresizingMaskIntoConstraints = false
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -72,68 +70,7 @@ final class PanelBackdropView: NSView {
         CATransaction.setDisableActions(true)
         grad.frame = bounds
         glowTop.frame = CGRect(x: 0, y: bounds.height - 170, width: bounds.width, height: 170)
-        garlandLayer.frame = CGRect(x: 0, y: bounds.height - 24, width: bounds.width, height: 24)
-        rebuildDecor()
         CATransaction.commit()
-    }
-
-    private func rebuildDecor() {
-        guard bounds.width > 100 else { return }
-        // 面板顶部精致发光圣诞彩灯串
-        garlandLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
-        let w = bounds.width
-        let wire = CAShapeLayer()
-        let wp = CGMutablePath()
-        let segs = 7
-        let segW = w / CGFloat(segs)
-        wp.move(to: CGPoint(x: 0, y: 20))
-        for i in 0..<segs {
-            let x0 = CGFloat(i) * segW
-            let x1 = x0 + segW
-            wp.addQuadCurve(to: CGPoint(x: x1, y: 20), control: CGPoint(x: (x0 + x1) * 0.5, y: 9))
-        }
-        wire.path = wp
-        wire.strokeColor = NSColor(calibratedWhite: 0.06, alpha: 0.65).cgColor
-        wire.fillColor = nil
-        wire.lineWidth = 1.5
-        garlandLayer.addSublayer(wire)
-
-        let colors: [NSColor] = [
-            NSColor(calibratedRed: 1.00, green: 0.28, blue: 0.34, alpha: 1),
-            NSColor(calibratedRed: 1.00, green: 0.80, blue: 0.24, alpha: 1),
-            NSColor(calibratedRed: 0.24, green: 0.88, blue: 0.54, alpha: 1),
-            NSColor(calibratedRed: 0.36, green: 0.78, blue: 1.00, alpha: 1),
-            NSColor(calibratedRed: 1.00, green: 0.44, blue: 0.78, alpha: 1),
-        ]
-        let bulbCount = 22
-        for i in 0..<bulbCount {
-            let t = (CGFloat(i) + 0.5) / CGFloat(bulbCount)
-            let x = t * w
-            let segT = (t * CGFloat(segs)).truncatingRemainder(dividingBy: 1.0)
-            let y = 20 - 4 * segT * (1 - segT) * 5.5 - 3.5
-            let col = colors[i % colors.count]
-
-            let halo = CALayer()
-            halo.backgroundColor = col.withAlphaComponent(0.36).cgColor
-            halo.cornerRadius = 8
-            halo.frame = CGRect(x: x - 8, y: y - 8, width: 16, height: 16)
-            garlandLayer.addSublayer(halo)
-
-            let bulb = CALayer()
-            bulb.backgroundColor = col.blended(withFraction: 0.22, of: .white)?.cgColor ?? col.cgColor
-            bulb.cornerRadius = 3.2
-            bulb.frame = CGRect(x: x - 3.2, y: y - 3.2, width: 6.4, height: 6.4)
-            garlandLayer.addSublayer(bulb)
-
-            let anim = CABasicAnimation(keyPath: "opacity")
-            anim.fromValue = 0.42
-            anim.toValue = 1.0
-            anim.duration = 0.9 + Double(i % 4) * 0.22
-            anim.autoreverses = true
-            anim.repeatCount = .infinity
-            anim.beginTime = CACurrentMediaTime() + Double(i) * 0.13
-            halo.add(anim, forKey: "tw")
-        }
     }
 }
 

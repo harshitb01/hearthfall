@@ -421,6 +421,123 @@ extension SnowScene {
         return nil
     }
 
+    func rollingBuddyContact(for ball: Snowball, on pile: Pile, travel: CGFloat) -> (buddy: SnowBuddy, x: CGFloat)? {
+        guard Cfg.dockBuddyEnabled, Cfg.snowballsEnabled, !buddies.isEmpty, !ball.node.isHidden,
+              !ball.falling, !ball.dragging, ball.decor == nil, above(ball) == nil else { return nil }
+        let direction: CGFloat = travel > 0 ? 1 : -1
+        let reach = ball.r + 12
+        var nearest: SnowBuddy?
+        var nearestDistance = abs(travel) + reach
+        for buddy in buddies where canReactToSnowball(buddy) {
+            let distance = (buddy.x - ball.x) * direction
+            guard distance >= 0, distance < nearestDistance,
+                  buddySurfaceBounds(for: buddy).pile === pile,
+                  let column = pile.col(at: buddy.x), !pile.occ[column] else { continue }
+            nearest = buddy
+            nearestDistance = distance
+        }
+        guard let nearest else { return nil }
+        return (nearest, ball.x + direction * max(0, nearestDistance - reach))
+    }
+
+    func reactToRolledSnowball(_ buddy: SnowBuddy, ball: Snowball, on pile: Pile, direction: CGFloat) {
+        animateBuddySnowballReaction(buddy, facing: -direction)
+
+        let velocity: CGVector
+        switch buddy.kind {
+        case .puppy, .penguin:
+            velocity = CGVector(dx: -direction * max(132, min(250, abs(ball.slideVx) * 0.8)), dy: 115)
+        case .reindeer, .gingerbread:
+            buddy.vx = 0
+            buddy.vy = (2 * Cfg.gravity * (ball.r * 2 + 9)).squareRoot()
+            buddy.falling = true
+            spawnBurstParticles(at: CGPoint(x: buddy.x, y: buddy.y + 6), hearts: false)
+            return
+        case .polarBear, .elf:
+            velocity = CGVector(dx: direction * 132, dy: 225)
+        }
+
+        if let column = pile.col(at: ball.x) {
+            ball.y = max(ball.y, pile.surface(column) + ball.r + 1)
+        }
+        if activeBall === ball { activeBall = nil }
+        ball.drop(vel: velocity)
+        spawnBurstParticles(at: CGPoint(x: buddy.x, y: buddy.y + 28), hearts: true)
+    }
+
+    func thrownBuddyContact(from start: CGPoint, to end: CGPoint, radius: CGFloat) -> (buddy: SnowBuddy, point: CGPoint)? {
+        guard Cfg.dockBuddyEnabled, Cfg.snowballsEnabled, end.y < start.y else { return nil }
+        let dx = end.x - start.x
+        let dy = end.y - start.y
+        let distanceSquared = dx * dx + dy * dy
+        let reach = radius + 18
+        var nearest: SnowBuddy?
+        var firstHit: CGFloat = 1
+
+        for buddy in buddies where canReactToSnowball(buddy) {
+            let offsetX = start.x - buddy.x
+            let offsetY = start.y - (buddy.y + 22)
+            let projected = offsetX * dx + offsetY * dy
+            let gap = offsetX * offsetX + offsetY * offsetY - reach * reach
+            let discriminant = projected * projected - distanceSquared * gap
+            guard offsetY >= 0, projected < 0, discriminant >= 0 else { continue }
+            let hit = max(0, (-projected - discriminant.squareRoot()) / distanceSquared)
+            guard hit <= firstHit else { continue }
+            if let pile = buddySurfaceBounds(for: buddy).pile,
+               let column = pile.col(at: buddy.x), pile.occ[column] { continue }
+            nearest = buddy
+            firstHit = hit
+        }
+        guard let nearest else { return nil }
+        return (nearest, CGPoint(x: start.x + dx * firstHit, y: start.y + dy * firstHit))
+    }
+
+    func reactToThrownSnowball(_ buddy: SnowBuddy, ball: Snowball, at point: CGPoint) -> Bool {
+        ball.thrownByPlayer = false
+        let side = abs(point.x - buddy.x) > 2 ? (point.x < buddy.x ? -1 : 1) : buddy.dir
+        animateBuddySnowballReaction(buddy, facing: side)
+
+        let rebound: CGVector
+        switch buddy.kind {
+        case .puppy, .penguin:
+            buddy.vx = -side * 36
+            buddy.vy = 145
+            buddy.falling = true
+            rebound = CGVector(dx: side * 118, dy: 170)
+        case .reindeer, .gingerbread:
+            buddy.vx = -side * 138
+            buddy.vy = 150
+            buddy.falling = true
+            spawnBurstParticles(at: CGPoint(x: buddy.x, y: buddy.y + 8), hearts: false)
+            return false
+        case .polarBear, .elf:
+            rebound = CGVector(dx: side * 178, dy: 235)
+        }
+
+        ball.x = point.x
+        ball.y = point.y
+        ball.drop(vel: rebound)
+        spawnBurstParticles(at: CGPoint(x: buddy.x, y: buddy.y + 31), hearts: true)
+        return true
+    }
+
+    private func canReactToSnowball(_ buddy: SnowBuddy) -> Bool {
+        !buddy.root.isHidden && !buddy.falling && buddy !== draggedBuddy && buddy.wallSide == 0 &&
+        buddy.ladderProgress < 0 && t >= buddy.cannonActiveUntil && t - buddy.lastSnowballReactionT >= 1.2
+    }
+
+    private func animateBuddySnowballReaction(_ buddy: SnowBuddy, facing: CGFloat) {
+        buddy.lastSnowballReactionT = t
+        buddy.lastThrowT = t
+        buddy.dir = facing
+        buddy.root.xScale = facing
+        buddy.action = .idle
+        buddy.timer = 0.65
+        buddy.jellyWobbleT = 0.6
+        buddy.pawF.run(.sequence([.moveBy(x: 6, y: 2, duration: 0.08),
+                                  .moveBy(x: -6, y: -2, duration: 0.18)]))
+    }
+
     func spawnBurstParticles(at center: CGPoint, hearts: Bool) {
         let count = hearts ? 8 : 10
         for i in 0..<count {
@@ -1270,7 +1387,7 @@ extension SnowScene {
             var rushingToGift = false
             for idx in droppedGifts.indices.reversed() {
                 let g = droppedGifts[idx]
-                guard g.resting, !g.claimed else { continue }
+                guard g.resting, !g.claimed, !g.fadeStarted, !g.node.isHidden else { continue }
                 let gx = g.node.position.x
                 let dx = gx - b.x
                 let dy = abs(g.node.position.y - b.y)

@@ -23,9 +23,9 @@ SOFTWARE.
 
 ---
 
-Third-Party Assets in Releases Before 0.1.1
+Third-Party Music
 
-The five holiday music tracks bundled in earlier releases:
+The five built-in holiday recordings in `assets/music/`:
 - We Wish You a Merry Christmas
 - Jingle Bells
 - Deck the Halls B
@@ -36,7 +36,11 @@ Music by Kevin MacLeod (https://incompetech.com/)
 Licensed under Creative Commons: By Attribution 4.0 License (CC BY 4.0)
 https://creativecommons.org/licenses/by/4.0/
 
-The cabin scene uses "Cozy cabin glowing in the snowy woods at night"
+The bundled copies keep the original MP3 audio frames. Metadata and album artwork were removed.
+
+Historical Artwork (releases before 0.1.1)
+
+The earlier cabin scene used "Cozy cabin glowing in the snowy woods at night"
 by Sean C Davis on Unsplash, under the Unsplash License.
 https://unsplash.com/photos/EwwVAaxZ4DM
 https://unsplash.com/license

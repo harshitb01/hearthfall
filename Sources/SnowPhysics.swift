@@ -3,6 +3,7 @@ import SpriteKit
 
 struct Layer {
     let size: ClosedRange<CGFloat>
+    let visualScale: ClosedRange<CGFloat>
     let speed: ClosedRange<CGFloat>
     let alpha: ClosedRange<CGFloat>
     let sway: ClosedRange<CGFloat>
@@ -11,25 +12,24 @@ struct Layer {
 }
 
 let layers: [Layer] = [
-    Layer(size: 2.0...3.3, speed: 24...40,  alpha: 0.36...0.56, sway: 5...10,  wind: 0.5, z: 1),
-    Layer(size: 3.4...5.2, speed: 44...70,  alpha: 0.65...0.85, sway: 9...16,  wind: 0.85, z: 2),
-    Layer(size: 5.2...8.2, speed: 75...115, alpha: 0.88...1.00, sway: 14...24, wind: 1.15, z: 7),
+    Layer(size: 1.7...3.0, visualScale: 0.75...1.04, speed: 22...37, alpha: 0.46...0.82, sway: 4...12, wind: 0.50, z: 1),
+    Layer(size: 3.0...5.2, visualScale: 0.76...1.28, speed: 38...63, alpha: 0.68...1.00, sway: 9...19, wind: 0.85, z: 2),
+    Layer(size: 6.0...9.0, visualScale: 1.15...1.90, speed: 57...86, alpha: 0.27...0.55, sway: 14...31, wind: 1.25, z: 7),
 ]
 
 @inline(__always) func rnd(_ a: CGFloat, _ b: CGFloat) -> CGFloat { CGFloat.random(in: a...b) }
 
-// Soft round flake texture: warm-white core with a faint golden halo (candle-lit snow)
-@MainActor func makeFlakeTexture() -> SKTexture {
+@MainActor func makeFlakeTexture(soft: Bool = false) -> SKTexture {
     let s: CGFloat = 64
     let img = NSImage(size: NSSize(width: s, height: s), flipped: false) { _ in
         guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
         let colors = [
-            CGColor(red: 1.00, green: 0.99, blue: 0.95, alpha: 1.0),
-            CGColor(red: 1.00, green: 0.96, blue: 0.86, alpha: 0.72),
-            CGColor(red: 1.00, green: 0.84, blue: 0.52, alpha: 0.22),
-            CGColor(red: 1.00, green: 0.80, blue: 0.45, alpha: 0.0),
+            CGColor(red: 1, green: 1, blue: 1, alpha: 1),
+            CGColor(red: 0.98, green: 0.99, blue: 1, alpha: 0.84),
+            CGColor(red: 0.87, green: 0.93, blue: 1, alpha: 0.20),
+            CGColor(red: 0.82, green: 0.90, blue: 1, alpha: 0),
         ] as CFArray
-        let locs: [CGFloat] = [0, 0.32, 0.62, 1]
+        let locs: [CGFloat] = soft ? [0, 0.13, 0.50, 1] : [0, 0.61, 0.85, 1]
         guard let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: locs) else { return false }
         let c = CGPoint(x: s / 2, y: s / 2)
         ctx.drawRadialGradient(grad, startCenter: c, startRadius: 0, endCenter: c, endRadius: s / 2, options: [])
@@ -38,42 +38,26 @@ let layers: [Layer] = [
     return SKTexture(image: img)
 }
 
-// Sparkling crystal flake: crisp six-arm ❄️ silhouette with double chevrons & warm-gold core
-@MainActor func makeSparkleFlakeTexture() -> SKTexture {
-    let s: CGFloat = 96
-    let img = NSImage(size: NSSize(width: s, height: s), flipped: false) { _ in
+@MainActor func makeClumpTexture() -> SKTexture {
+    let img = NSImage(size: CGSize(width: 48, height: 40), flipped: false) { _ in
         guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
-        let c = CGPoint(x: s / 2, y: s / 2)
-        let space = CGColorSpaceCreateDeviceRGB()
-        if let glow = CGGradient(colorsSpace: space, colors: [
-            CGColor(red: 1.00, green: 0.88, blue: 0.56, alpha: 0.65),
-            CGColor(red: 1.00, green: 0.80, blue: 0.42, alpha: 0.0),
-        ] as CFArray, locations: [0, 1]) {
-            ctx.drawRadialGradient(glow, startCenter: c, startRadius: 0, endCenter: c, endRadius: s * 0.34, options: [])
-        }
-        ctx.setLineCap(.round)
-        ctx.setStrokeColor(CGColor(red: 1.0, green: 0.99, blue: 0.94, alpha: 0.98))
-        for i in 0..<6 {
-            let a = CGFloat(i) * .pi / 3
-            let dx = cos(a), dy = sin(a)
-            ctx.setLineWidth(3.4)
-            ctx.move(to: c)
-            ctx.addLine(to: CGPoint(x: c.x + dx * s * 0.45, y: c.y + dy * s * 0.45))
-            ctx.strokePath()
-            // inner & outer V-chevrons per arm for a bold, unmistakable ❄️ silhouette
-            ctx.setLineWidth(2.4)
-            for (frac, len) in [(CGFloat(0.20), CGFloat(0.11)), (CGFloat(0.33), CGFloat(0.095))] {
-                let bx = c.x + dx * s * frac, by = c.y + dy * s * frac
-                for side in [CGFloat(-1), 1] {
-                    let ba = a + side * (.pi / 3.4)
-                    ctx.move(to: CGPoint(x: bx, y: by))
-                    ctx.addLine(to: CGPoint(x: bx + cos(ba) * s * len, y: by + sin(ba) * s * len))
-                }
-            }
-            ctx.strokePath()
-        }
-        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 0.97, alpha: 1))
-        ctx.fillEllipse(in: CGRect(x: c.x - 5.2, y: c.y - 5.2, width: 10.4, height: 10.4))
+        let shape = CGMutablePath()
+        shape.move(to: CGPoint(x: 2, y: 13))
+        shape.addQuadCurve(to: CGPoint(x: 10, y: 26), control: CGPoint(x: 0, y: 23))
+        shape.addQuadCurve(to: CGPoint(x: 23, y: 35), control: CGPoint(x: 12, y: 39))
+        shape.addQuadCurve(to: CGPoint(x: 32, y: 30), control: CGPoint(x: 31, y: 38))
+        shape.addQuadCurve(to: CGPoint(x: 45, y: 20), control: CGPoint(x: 46, y: 33))
+        shape.addQuadCurve(to: CGPoint(x: 37, y: 8), control: CGPoint(x: 49, y: 12))
+        shape.addQuadCurve(to: CGPoint(x: 16, y: 7), control: CGPoint(x: 27, y: 1))
+        shape.addQuadCurve(to: CGPoint(x: 2, y: 13), control: CGPoint(x: 5, y: 3))
+        shape.closeSubpath()
+        ctx.addPath(shape)
+        ctx.clip()
+        guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [
+            CGColor(red: 0.84, green: 0.88, blue: 0.92, alpha: 1),
+            CGColor(red: 0.98, green: 0.99, blue: 1, alpha: 1),
+        ] as CFArray, locations: [0, 1]) else { return false }
+        ctx.drawLinearGradient(gradient, start: CGPoint(x: 28, y: 3), end: CGPoint(x: 19, y: 35), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
         return true
     }
     return SKTexture(image: img)
@@ -109,9 +93,9 @@ let layers: [Layer] = [
         guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
         ctx.addEllipse(in: CGRect(x: 6, y: 6, width: s - 12, height: s - 12))
         ctx.clip()
-        for _ in 0..<30 {
-            let d = rnd(3, 8)
-            ctx.setFillColor(CGColor(red: 0.66, green: 0.73, blue: 0.87, alpha: rnd(0.25, 0.55)))
+        for _ in 0..<82 {
+            let d = rnd(1.5, 6)
+            ctx.setFillColor(CGColor(red: 0.60, green: 0.72, blue: 0.84, alpha: rnd(0.18, 0.53)))
             ctx.fillEllipse(in: CGRect(x: rnd(6, s - 14), y: rnd(6, s - 14), width: d, height: d))
         }
         return true
@@ -154,6 +138,7 @@ let layers: [Layer] = [
     var vel = CGVector.zero
     var slideVx: CGFloat = 0     // horizontal roll momentum carried onto a lower surface after landing
     var burstOnLand = false      // true for projectiles/shake; false for edge roll-offs/drops so they land intact
+    var thrownByPlayer = false
     var dropStartY: CGFloat = 0
     var markedForRemoval = false
     var decor: SKNode?           // snowman face / scarf / buttons drawn on this ball
@@ -176,15 +161,17 @@ let layers: [Layer] = [
         specks.size = d
     }
 
-    func drop(vel v: CGVector, keepStack: Bool = false, burst: Bool = false) {
+    func drop(vel v: CGVector, keepStack: Bool = false, burst: Bool = false, thrownByPlayer: Bool = false) {
         falling = true
         dragging = false
         pile = nil
         if !keepStack { below = nil }
         slideVx = 0
         burstOnLand = burst
+        self.thrownByPlayer = thrownByPlayer
         dropStartY = y
         markedForRemoval = false
+        node.isHidden = false
         vel = v
     }
 }
@@ -199,6 +186,9 @@ let layers: [Layer] = [
     var swayFreq: CGFloat = 1
     var phase: CGFloat = 0
     var windFactor: CGFloat = 1
+    var spin: CGFloat = 0
+    var snowLoad: CGFloat = 0
+    var rebounds = 0
     var inFront = false          // true = falls in front of windows (ignores them), lands on Dock / ground
     var isClump = false          // true = clump sliding off a surface (affected by gravity)
     var ignoreID = -1            // don't land right back on the surface it came from
@@ -206,7 +196,7 @@ let layers: [Layer] = [
     var canSettle = false         // ledge clumps can pile below even during cleanup
     var settleBelowY = CGFloat.greatestFiniteMagnitude
     var discardOnLanding = false // cleanup bursts vanish instead of ever re-piling
-    var sparkle = false          // crystal flake that twinkles and leaves a warm glint when it lands
+    var nearCamera = false
     var baseAlpha: CGFloat = 1
     var baseVisualSize: CGFloat = 8
 
@@ -216,19 +206,37 @@ let layers: [Layer] = [
 // MARK: - Snow pile (a height map drawn as a smooth white mound)
 
 @MainActor final class Pile {
-    var minX: CGFloat
-    var topY: CGFloat
-    let width: CGFloat
+    var minX: CGFloat { didSet { root.position.x = minX } }
+    var topY: CGFloat { didSet { root.position.y = topY } }
+    private(set) var width: CGFloat
     var maxH: CGFloat
     var h: [CGFloat]
     var caps: [CGFloat]          // max height per column, tapering at both ends so it looks rounded
     var occ: [Bool]              // whether this column is hidden behind a window in front
     var allowMoundGrowth = false // 地面不清理时允许自然堆积隆起形成连绵雪丘
     var dockGapZone: (minX: CGFloat, maxX: CGFloat, maxH: CGFloat)? = nil
-    let body = SKShapeNode()
-    let shade = SKShapeNode()
-    let rim = SKShapeNode()      // warm golden light catching the top edge of the snow
+    private let root = SKNode()
+    private let body = SKShapeNode()
+    private let shade = SKShapeNode()
+    private let powder = SKShapeNode()
+    private let grain = SKShapeNode()
+    private var velocity = CGVector.zero
+    private var nextShed: CGFloat = 0
     var dirty = false
+
+    private static let snowGradient: SKTexture = {
+        let image = NSImage(size: CGSize(width: 4, height: 64), flipped: false) { rect in
+            guard let ctx = NSGraphicsContext.current?.cgContext,
+                  let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [
+                    CGColor(red: 0.66, green: 0.77, blue: 0.88, alpha: 1),
+                    CGColor(red: 0.84, green: 0.91, blue: 0.96, alpha: 1),
+                    CGColor(red: 0.98, green: 0.99, blue: 1, alpha: 1),
+                  ] as CFArray, locations: [0, 0.35, 0.80]) else { return false }
+            ctx.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: rect.height), options: .drawsAfterEndLocation)
+            return true
+        }
+        return SKTexture(image: image)
+    }()
 
     init(minX: CGFloat, topY: CGFloat, width: CGFloat, maxH: CGFloat, parent: SKNode) {
         self.minX = minX
@@ -239,27 +247,23 @@ let layers: [Layer] = [
         h = Array(repeating: 0, count: n)
         occ = Array(repeating: false, count: n)
         caps = Self.makeCaps(count: n, maxH: maxH)
-        body.fillColor = NSColor(calibratedRed: 1.0, green: 0.985, blue: 0.955, alpha: 0.97)
-        body.strokeColor = .clear
-        body.lineWidth = 0
-        body.zPosition = 5
-        // deep night-blue layer underneath, like a moonlit shadow (contrasts the warm highlight)
-        shade.fillColor = NSColor(calibratedRed: 0.52, green: 0.62, blue: 0.86, alpha: 0.9)
-        shade.strokeColor = .clear
-        shade.lineWidth = 0
-        shade.zPosition = 4
-        shade.position = CGPoint(x: 0, y: -1.5)
-        rim.fillColor = .clear
-        rim.strokeColor = NSColor(calibratedRed: 1.0, green: 0.86, blue: 0.52, alpha: 0.72)
-        rim.blendMode = .add
-        rim.lineWidth = 2.2
-        rim.lineCap = .round
-        rim.lineJoin = .round
-        rim.zPosition = 5.1
-        rim.position = CGPoint(x: 0, y: 0.6)
-        parent.addChild(shade)
-        parent.addChild(body)
-        parent.addChild(rim)
+        for node in [shade, body, powder, grain] {
+            node.strokeColor = .clear
+            node.lineWidth = 0
+            root.addChild(node)
+        }
+        root.position = CGPoint(x: minX, y: topY)
+        root.zPosition = 5
+        shade.fillColor = NSColor(calibratedRed: 0.15, green: 0.27, blue: 0.42, alpha: 0.38)
+        shade.position.y = -0.85
+        shade.zPosition = -0.05
+        body.fillColor = .white
+        body.fillTexture = Self.snowGradient
+        powder.fillColor = NSColor(calibratedRed: 0.98, green: 0.99, blue: 1, alpha: 0.48)
+        powder.zPosition = 0.05
+        grain.fillColor = NSColor(calibratedRed: 0.55, green: 0.69, blue: 0.83, alpha: 0.22)
+        grain.zPosition = 0.07
+        parent.addChild(root)
     }
 
     private static func makeCaps(count n: Int, maxH: CGFloat) -> [CGFloat] {
@@ -300,17 +304,47 @@ let layers: [Layer] = [
     var total: CGFloat { h.reduce(0, +) }
 
     func col(at x: CGFloat) -> Int? {
-        let c = Int((x - minX) / Cfg.colW)
-        return (c >= 0 && c < count) ? c : nil
+        let local = x - minX
+        guard local >= 0, local < width else { return nil }
+        return Int(local / Cfg.colW)
     }
-    func colX(_ c: Int) -> CGFloat { minX + (CGFloat(c) + 0.5) * Cfg.colW }
+    private func localX(_ c: Int) -> CGFloat {
+        let left = CGFloat(c) * Cfg.colW
+        return (left + min(left + Cfg.colW, width)) * 0.5
+    }
+    func colX(_ c: Int) -> CGFloat { minX + localX(c) }
     func surface(_ c: Int) -> CGFloat { topY + h[c] }
 
+    func resize(minX newMinX: CGFloat, width newWidth: CGFloat) {
+        let oldMinX = minX, oldWidth = width, oldSnow = h
+        minX = newMinX
+        width = newWidth
+        let n = max(1, Int((width / Cfg.colW).rounded(.up)))
+        caps = Self.makeCaps(count: n, maxH: maxH)
+        occ = Array(repeating: false, count: n)
+        h = (0..<n).map { c in
+            let x = colX(c) - oldMinX
+            return x >= 0 && x < oldWidth ? min(caps[c], oldSnow[Int(x / Cfg.colW)]) : 0
+        }
+        dirty = true
+    }
+
+    func shake(velocity current: CGVector, at time: CGFloat, enabled: Bool) -> (fling: CGVector, fraction: CGFloat)? {
+        let kickX = velocity.dx - current.dx
+        let kickY = velocity.dy - current.dy
+        velocity = current
+        let stress = max(abs(kickX) * 0.7, max(0, kickY) * 0.65, abs(current.dx) * 0.24)
+        guard enabled, stress > 130, time >= nextShed else { return nil }
+        nextShed = time + 0.13
+        return (CGVector(dx: current.dx * 0.65 + kickX, dy: current.dy * 0.45 + max(0, kickY) * 0.8),
+                min(0.84, 0.17 + (stress - 130) / 485))
+    }
+
     func add(at c: Int, amount: CGFloat) {
-        let spread: [(Int, CGFloat)] = [(0, 1), (-1, 0.75), (1, 0.75), (-2, 0.45), (2, 0.45), (-3, 0.2), (3, 0.2)]
-        for (o, w) in spread {
+        for o in -3...3 {
             let i = c + o
             guard i >= 0, i < count, !occ[i] else { continue }
+            let w = CGFloat(4 - abs(o)) / 16
             var nextH = h[i] + amount * w
             let inGap = dockGapZone.map { let x = colX(i); return x >= $0.minX && x <= $0.maxX } ?? false
             if allowMoundGrowth && !inGap && nextH >= caps[i] * 0.94 {
@@ -340,18 +374,18 @@ let layers: [Layer] = [
         dirty = true
     }
 
-    // let snow slump sideways where the slope is too steep
     func relax() -> Bool {
         guard count > 1 else { return false }
         var moved = false
         for i in 0..<(count - 1) where !occ[i] && !occ[i + 1] {
             let d = h[i] - h[i + 1]
-            if abs(d) > 1.0 {
-                let m = (abs(d) - 1.0) * 0.3 * (d > 0 ? 1 : -1)
-                h[i] = max(0, min(caps[i], h[i] - m))
-                h[i + 1] = max(0, min(caps[i + 1], h[i + 1] + m))
-                if abs(m) > 0.02 { moved = true }
-            }
+            let high = d > 0 ? i : i + 1
+            let low = d > 0 ? i + 1 : i
+            let transfer = min((abs(d) - 1.25) * 0.32, caps[low] - h[low])
+            guard transfer > 0.015 else { continue }
+            h[high] -= transfer
+            h[low] += transfer
+            moved = true
         }
         return moved
     }
@@ -364,36 +398,50 @@ let layers: [Layer] = [
     func redraw() {
         guard dirty else { return }
         dirty = relax()
-        if total < 0.5 {
-            body.path = nil
-            shade.path = nil
-            rim.path = nil
-            return
-        }
-        let p = CGMutablePath()
-        let top = CGMutablePath()
-        var topStarted = false
-        p.move(to: CGPoint(x: minX, y: topY))
-        for c in 0..<count {
-            let pt = CGPoint(x: colX(c), y: topY + h[c])
-            p.addLine(to: pt)
-            // rim only where there is real snow, so bare edges stay clean
-            if h[c] > 0.6 {
-                if topStarted { top.addLine(to: pt) } else { top.move(to: pt); topStarted = true }
-            } else {
-                topStarted = false
+        let profile = CGMutablePath()
+        let crest = CGMutablePath()
+        let flecks = CGMutablePath()
+        var c = 0
+        while c < count {
+            guard !occ[c], h[c] > 0.2 else { c += 1; continue }
+            let first = c
+            while c + 1 < count && !occ[c + 1] && h[c + 1] > 0.2 { c += 1 }
+            let last = c
+            let start = CGPoint(x: CGFloat(first) * Cfg.colW, y: 0)
+            let end = CGPoint(x: min(width, CGFloat(last + 1) * Cfg.colW), y: 0)
+            profile.move(to: start)
+            crest.move(to: start)
+            for i in first...last {
+                let point = CGPoint(x: localX(i), y: h[i])
+                let next = i < last ? CGPoint(x: localX(i + 1), y: h[i + 1]) : end
+                let mid = i < last ? CGPoint(x: (point.x + next.x) * 0.5, y: (point.y + next.y) * 0.5) : end
+                profile.addQuadCurve(to: mid, control: point)
+                crest.addQuadCurve(to: mid, control: point)
+                if h[i] > 2.5 {
+                    let seed = CGFloat((i * 37) % 29) / 29
+                    let d = 0.35 + seed * 0.45
+                    flecks.addEllipse(in: CGRect(x: point.x + seed - 0.75, y: h[i] * (0.19 + seed * 0.58),
+                                                 width: d, height: d * 0.8))
+                }
             }
+            profile.closeSubpath()
+            for i in stride(from: last, through: first, by: -1) {
+                let lower = h[i] * (0.48 + 0.08 * sin(CGFloat(i) * 0.26))
+                let point = CGPoint(x: localX(i), y: lower)
+                let previous = i > first ? CGPoint(x: localX(i - 1), y: h[i - 1] * (0.48 + 0.08 * sin(CGFloat(i - 1) * 0.26))) : start
+                let mid = i > first ? CGPoint(x: (point.x + previous.x) * 0.5, y: (point.y + previous.y) * 0.5) : start
+                crest.addQuadCurve(to: mid, control: point)
+            }
+            crest.closeSubpath()
+            c += 1
         }
-        p.addLine(to: CGPoint(x: minX + width, y: topY))
-        p.closeSubpath()
-        body.path = p
-        shade.path = p
-        rim.path = top
+        body.path = profile.isEmpty ? nil : profile
+        shade.path = body.path
+        powder.path = crest.isEmpty ? nil : crest
+        grain.path = flecks.isEmpty ? nil : flecks
     }
 
     func remove() {
-        body.removeFromParent()
-        shade.removeFromParent()
-        rim.removeFromParent()
+        root.removeFromParent()
     }
 }

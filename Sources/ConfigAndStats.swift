@@ -3,7 +3,7 @@ import Cocoa
 // MARK: - 参数设置（随便改）
 
 enum Cfg {
-    static var targetFlakes = 230            // 同时飘落的雪花数量（40...950）
+    static var targetFlakes = 310            // 同时飘落的雪花数量（40...950）
     static var flakeSizeScale: CGFloat = 1.0 // 雪花大小倍率（0.55...1.65）
     static var windBias: CGFloat = 0         // 风力风向偏移（-1.0 左风 ... +1.0 右风）
     static var driftDepth: CGFloat = 24      // 底部最大积雪厚度（pt，10...48）
@@ -25,7 +25,6 @@ enum Cfg {
     static var gustScale: CGFloat {          // 阵风起伏随雪势联动（微雪 0.75x ... 暴雪 1.85x）
         0.75 + intensityFraction * 1.10
     }
-    static let flakesInFront = true          // 部分最小的雪花落在窗口前面，这样能落到程序坞上
     static let inFrontFraction: CGFloat = 0.45 // 最小那一层里落在最前面的比例（0...1）
     static let ballStartRadius: CGFloat = 3  // 新雪球的起始半径
     static let ballMaxRadius: CGFloat = 28   // 雪球长到这个尺寸就不再变大
@@ -106,6 +105,18 @@ private let dynamicCoreDockGetOrientation: CoreDockGetOrientationFn? = {
     private var fetching = false
     private let queue = DispatchQueue(label: "winter.dock-tracker", qos: .utility)
 
+    static func isVisible(on display: CGRect, in windows: [[String: Any]]) -> Bool {
+        let dockLayer = CGWindowLevelForKey(.dockWindow)
+        return windows.contains { window in
+            guard (window[kCGWindowLayer as String] as? NSNumber)?.int32Value == dockLayer,
+                  (window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1 > 0,
+                  let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary), frame.intersects(display),
+                  let pid = window[kCGWindowOwnerPID as String] as? NSNumber else { return false }
+            return NSRunningApplication(processIdentifier: pid.int32Value)?.bundleIdentifier == "com.apple.dock"
+        }
+    }
+
     func fetchFrame(_ completion: @escaping @MainActor (CGRect?) -> Void) {
         guard !fetching else { return }
         fetching = true
@@ -127,7 +138,7 @@ private let dynamicCoreDockGetOrientation: CoreDockGetOrientationFn? = {
         var pin: Int32 = 0
         getRect(&rect)
         getOrientation(&orientation, &pin)
-        // A visible Dock at the bottom reports orientation 2.
+        // A bottom Dock reports orientation 2 even while hidden.
         guard orientation == 2, rect.width > 60, rect.height > 16 else { return nil }
         return rect
     }

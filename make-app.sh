@@ -16,8 +16,13 @@ fi
 stage=$(mktemp -d "$destination/.hearthfall.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 bundle="$stage/Hearthfall.app"
-mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources/Music"
-/usr/bin/python3 -I scripts/make-music.py "$bundle/Contents/Resources/Music"
+music_dir="$bundle/Contents/Resources/Music"
+mkdir -p "$bundle/Contents/MacOS" "$music_dir"
+cp assets/music/*.mp3 "$music_dir/"
+if ! (cd "$music_dir" && shasum -a 256 *.mp3 | LC_ALL=C sort | cmp -s "$source_dir/assets/music.sha256" -); then
+    print -u2 "The bundled recordings do not match the five reviewed MP3 files."
+    exit 1
+fi
 
 # Compile both architectures independently to keep builds practical on Intel.
 swiftc -O -target arm64-apple-macos13.0 Sources/*.swift -o "$stage/hearthfall-arm64" &
@@ -46,8 +51,8 @@ cat > "$bundle/Contents/Info.plist" <<'PLIST'
     <key>CFBundleExecutable</key><string>Hearthfall</string>
     <key>CFBundleIdentifier</key><string>local.hearthfall.desktop</string>
     <key>CFBundleIconFile</key><string>Hearthfall</string>
-    <key>CFBundleShortVersionString</key><string>0.1.1</string>
-    <key>CFBundleVersion</key><string>2</string>
+    <key>CFBundleShortVersionString</key><string>0.1.2</string>
+    <key>CFBundleVersion</key><string>3</string>
     <key>CFBundleDevelopmentRegion</key><string>en</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>

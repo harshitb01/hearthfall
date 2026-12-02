@@ -4,6 +4,7 @@ import ServiceManagement
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     var window: OverlayWindow!
+    private var garlandWindow: OverlayWindow!
     var scene: SnowScene!
     var statusItem: NSStatusItem!
     var statusIconView: RotatingSnowflakeView?
@@ -77,58 +78,42 @@ import ServiceManagement
     private var batteryPill: PillButton?
     private var loginPill: PillButton?
     private var saverIdlePill: PillButton?
-    private lazy var fireButton = effectButton("Fireplace", #selector(toggleFire))
-    private lazy var frostButton = effectButton("Frost", #selector(toggleFrost))
-    private lazy var globeButton = effectButton("Snow Globe", #selector(toggleGlobe))
-    private lazy var crackleButton = effectButton("Crackle", #selector(toggleCrackle))
-
-    private func effectButton(_ title: String, _ action: Selector) -> NSButton {
-        let button = NSButton(title: title, target: self, action: action)
+    private lazy var frostButton: NSButton = {
+        let button = NSButton(title: "Frost", target: self, action: #selector(toggleFrost))
         button.setButtonType(.pushOnPushOff)
         button.controlSize = .small
         button.bezelStyle = .rounded
+        button.toolTip = "Move your pointer across the frost to clear it."
         return button
-    }
+    }()
+    private lazy var weatherPicker: NSPopUpButton = {
+        let picker = NSPopUpButton(frame: .zero, pullsDown: false)
+        picker.controlSize = .small
+        picker.setAccessibilityLabel("Desktop weather")
+        picker.addItems(withTitles: DesktopWeather.allCases.map(\.rawValue))
+        picker.target = self
+        picker.action = #selector(changeWeather(_:))
+        return picker
+    }()
 
     private func makeEffectsRow() -> NSView {
         let privacyButton = NSButton(title: "Privacy…", target: self, action: #selector(showPrivacy))
         privacyButton.controlSize = .small
-        let row = NSStackView(views: [fireButton, crackleButton, frostButton, globeButton, privacyButton])
+        let row = NSStackView(views: [frostButton, privacyButton])
         row.orientation = .horizontal
-        row.distribution = .fillEqually
         row.spacing = 4
-        frostButton.toolTip = "Move your pointer across the frost to clear it."
-        crackleButton.toolTip = "Play locally generated fire sounds."
-        refreshEffects()
         return row
     }
 
-    private func refreshEffects() {
-        fireButton.state = scene.hearth.fireOn ? .on : .off
-        frostButton.state = scene.hearth.frostOn ? .on : .off
-        globeButton.state = scene.hearth.globeOn ? .on : .off
-        crackleButton.state = scene.hearth.soundOn ? .on : .off
-        crackleButton.isEnabled = scene.hearth.fireOn && !stopRequested && !hiddenForFullscreen
-    }
-
-    @objc private func toggleFire() {
-        scene.hearth.fireOn.toggle()
-        refreshEffects()
-    }
-
-    @objc private func toggleCrackle() {
-        scene.hearth.toggleSound()
-        refreshEffects()
-    }
-
     @objc private func toggleFrost() {
-        scene.hearth.frostOn.toggle()
-        refreshEffects()
+        scene.frost.isEnabled.toggle()
+        frostButton.state = scene.frost.isEnabled ? .on : .off
     }
 
-    @objc private func toggleGlobe() {
-        scene.hearth.globeOn.toggle()
-        refreshEffects()
+    @objc private func changeWeather(_ sender: NSPopUpButton) {
+        guard let title = sender.titleOfSelectedItem, let weather = DesktopWeather(rawValue: title) else { return }
+        scene.setWeather(weather)
+        refreshSettingsView()
     }
 
     @objc private func showPrivacy() {
@@ -136,7 +121,7 @@ import ServiceManagement
         let alert = NSAlert()
         alert.messageText = "Hearthfall Privacy"
         alert.informativeText = "App Sandbox is on. Hearthfall has zero network permissions. It uses pointer position for effects and keeps activity counts in memory. Music access is limited to files you select."
-        let windowEffects = NSButton(checkboxWithTitle: "Use window positions for snow and lights", target: nil, action: nil)
+        let windowEffects = NSButton(checkboxWithTitle: "Use window positions for snow", target: nil, action: nil)
         windowEffects.state = Cfg.useWindowPositions ? .on : .off
         windowEffects.sizeToFit()
         alert.accessoryView = windowEffects
@@ -161,30 +146,14 @@ import ServiceManagement
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let screen = NSScreen.screens.first else { return }
-        window = OverlayWindow(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel],
-                               backing: .buffered, defer: false)
-        window.hidesOnDeactivate = false
-        window.becomesKeyOnlyIfNeeded = true
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.hasShadow = false
-        window.ignoresMouseEvents = true
-        window.level = .screenSaver
-        window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
-
-        let view = OverlaySKView(frame: NSRect(origin: .zero, size: screen.frame.size))
-        view.allowsTransparency = true
-        view.preferredFramesPerSecond = targetFrameRate()
-        view.ignoresSiblingOrder = true
         scene = SnowScene(size: screen.frame.size)
-        scene.scaleMode = .resizeFill
+        let behindDesktopIcons = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) - 1)
+        garlandWindow = makeOverlayWindow(frame: screen.frame, level: behindDesktopIcons, scene: scene.garlandScene)
         scene.onFullscreenChange = { [weak self] isFS in
             self?.handleFullscreenState(isFS)
         }
-        view.presentScene(scene)
-        window.contentView = view
-        window.setFrame(screen.frame, display: true)
-        window.orderFrontRegardless()
+        window = makeOverlayWindow(frame: screen.frame, level: .screenSaver, scene: scene)
+        showOverlays()
 
         HolidayPlayer.shared.onStateChange = { [weak self] in
             if self?.settingsShown == true { self?.refreshMusicUI() }
@@ -206,6 +175,52 @@ import ServiceManagement
         idleTimer = Timer.scheduledTimer(timeInterval: 5.0, target: self, selector: #selector(checkIdleScreensaver), userInfo: nil, repeats: true)
     }
 
+    private func makeOverlayWindow(frame: NSRect, level: NSWindow.Level, scene: SKScene) -> OverlayWindow {
+        let overlay = OverlayWindow(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                                    backing: .buffered, defer: false)
+        overlay.hidesOnDeactivate = false
+        overlay.becomesKeyOnlyIfNeeded = true
+        overlay.isOpaque = false
+        overlay.backgroundColor = .clear
+        overlay.hasShadow = false
+        overlay.ignoresMouseEvents = true
+        overlay.level = level
+        overlay.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+
+        let view = OverlaySKView(frame: NSRect(origin: .zero, size: frame.size))
+        view.allowsTransparency = true
+        view.preferredFramesPerSecond = targetFrameRate()
+        view.ignoresSiblingOrder = true
+        scene.scaleMode = .resizeFill
+        view.presentScene(scene)
+        overlay.contentView = view
+        overlay.setFrame(frame, display: true)
+        return overlay
+    }
+
+    private func updateGarlandWindowVisibility() {
+        if window.isVisible && Cfg.garlandsEnabled {
+            if !garlandWindow.isVisible { garlandWindow.orderFrontRegardless() }
+        } else {
+            garlandWindow.orderOut(nil)
+        }
+    }
+
+    private func showOverlays() {
+        if !window.isVisible { window.orderFrontRegardless() }
+        updateGarlandWindowVisibility()
+    }
+
+    private func hideOverlays() {
+        garlandWindow.orderOut(nil)
+        window.orderOut(nil)
+    }
+
+    private func setOverlayRenderingPaused(_ paused: Bool) {
+        (window.contentView as? SKView)?.isPaused = paused
+        (garlandWindow.contentView as? SKView)?.isPaused = paused
+    }
+
     @objc func checkIdleScreensaver() {
         guard Cfg.screensaverIdleSeconds > 0, !auroraSaver.isActive else { return }
         let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
@@ -222,20 +237,20 @@ import ServiceManagement
 
     @objc func spaceChanged() {
         scene.noteSpaceChange()
+        if hiddenForFullscreen { handleFullscreenState(detectFullscreenWindow()) }
         guard !scene.isPaused, !stopRequested, !hiddenForFullscreen else { return }
-        window.orderFrontRegardless()
-        (window.contentView as? SKView)?.isPaused = false
+        showOverlays()
+        setOverlayRenderingPaused(false)
         refreshStatusTitle()
     }
 
     @objc func suspendRendering() {
-        scene.hearth.stopSound()
-        (window.contentView as? SKView)?.isPaused = true
+        setOverlayRenderingPaused(true)
     }
 
     @objc func resumeRendering() {
         guard !scene.isPaused, !stopRequested, !hiddenForFullscreen else { return }
-        (window.contentView as? SKView)?.isPaused = false
+        setOverlayRenderingPaused(false)
         refreshStatusTitle()
     }
 
@@ -243,9 +258,8 @@ import ServiceManagement
         if !Cfg.showOverFullscreen && isFullscreen && !stopRequested {
             guard !hiddenForFullscreen else { return }
             hiddenForFullscreen = true
-            scene.hearth.stopSound()
-            (window.contentView as? SKView)?.isPaused = true
-            window.orderOut(nil)
+            setOverlayRenderingPaused(true)
+            hideOverlays()
             startFullscreenMonitor()
             refreshStatusTitle()
             if settingsShown { refreshSettingsView() }
@@ -254,8 +268,8 @@ import ServiceManagement
             stopFullscreenMonitor()
             if !stopRequested {
                 scene.isPaused = false
-                (window.contentView as? SKView)?.isPaused = false
-                window.orderFrontRegardless()
+                setOverlayRenderingPaused(false)
+                showOverlays()
             }
             refreshStatusTitle()
             if settingsShown { refreshSettingsView() }
@@ -264,7 +278,7 @@ import ServiceManagement
 
     func startFullscreenMonitor() {
         fullscreenTimer?.invalidate()
-        fullscreenTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+        fullscreenTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
                 let fs = self.detectFullscreenWindow()
@@ -604,13 +618,12 @@ import ServiceManagement
         heroRow.addArrangedSubview(titleCol)
         heroRow.addArrangedSubview(chipRow)
         heroRow.addArrangedSubview(hSpacer)
+        heroRow.addArrangedSubview(weatherPicker)
         heroRow.addArrangedSubview(pauseBtn)
         heroRow.addArrangedSubview(quitBtn)
         root.addArrangedSubview(heroCard)
         heroCard.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -26).isActive = true
-        let effects = makeEffectsRow()
-        root.addArrangedSubview(effects)
-        effects.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -26).isActive = true
+        root.addArrangedSubview(makeEffectsRow())
 
         // 2. 四列垂直对齐开关+动作条：每列上方是开关，正下方是对应动作
         let pairGrid = NSStackView()
@@ -644,6 +657,7 @@ import ServiceManagement
         pAct.onTap = { [weak self] in self?.sweepNow() }
 
         let bTog = StripTogglePill(icon: "⛄", title: "Snowballs", accent: PanelTheme.accentMint)
+        bTog.toolTip = "Sweep the pointer sideways through settled snow to roll a snowball."
         bTog.onTap = { [weak self] in self?.toggleSnowballs() }
         let bAct = ActionStripButton(icon: "⛄", title: "Build Snowman", accent: PanelTheme.accentMint)
         bAct.onTap = { [weak self] in self?.buildSnowmanNow() }
@@ -1296,7 +1310,7 @@ import ServiceManagement
         idleBtn.onTap = { [weak self] in self?.cycleScreensaverIdle() }
         saverIdlePill = idleBtn
 
-        let tipTf = makeLabel("Stack three snowballs to build a snowman", size: 9.5, color: PanelTheme.subText)
+        let tipTf = makeLabel("Hold ⌥ and sweep through snow", size: 9.5, color: PanelTheme.subText)
 
         let fSp = NSView()
         fSp.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -1337,14 +1351,15 @@ import ServiceManagement
             pausePill?.setTitle("⏸ Pause")
             pausePill?.isSelectedState = false
         } else {
-            statusBadgeLabel?.stringValue = "Snowing"
+            statusBadgeLabel?.stringValue = scene.weather == .snow ? "Snowing" : scene.weather.rawValue
             statusDot?.layer?.backgroundColor = PanelTheme.accentMint.cgColor
             pausePill?.setTitle("⏸ Pause")
             pausePill?.isSelectedState = false
         }
 
         winToggle?.isOn = Cfg.useWindowPositions && Cfg.snowOnWindows
-        refreshEffects()
+        weatherPicker.selectItem(withTitle: scene.weather.rawValue)
+        frostButton.state = scene.frost.isEnabled ? .on : .off
         dockToggle?.isOn = Cfg.snowOnDock
         plowToggle?.isOn = Cfg.autoClear
         ballsToggle?.isOn = Cfg.snowballsEnabled
@@ -1676,6 +1691,7 @@ import ServiceManagement
         Cfg.garlandsEnabled.toggle()
         garlandSwitch?.isOn = Cfg.garlandsEnabled
         scene.rebuildGarlands()
+        updateGarlandWindowVisibility()
     }
 
     func selectGarlandPreset(_ idx: Int) {
@@ -1686,6 +1702,7 @@ import ServiceManagement
         }
         for (i, pill) in presetPills.enumerated() { pill.isSelectedState = (i == idx) }
         scene.rebuildGarlands()
+        updateGarlandWindowVisibility()
     }
 
     func toggleSnowOnWindows() {
@@ -1749,7 +1766,13 @@ import ServiceManagement
     func toggleSaveBattery() {
         Cfg.saveBattery.toggle()
         batteryPill?.isSelectedState = Cfg.saveBattery
-        (window.contentView as? SKView)?.preferredFramesPerSecond = targetFrameRate()
+        updateOverlayFrameRate()
+    }
+
+    private func updateOverlayFrameRate() {
+        let frameRate = targetFrameRate()
+        (window.contentView as? SKView)?.preferredFramesPerSecond = frameRate
+        (garlandWindow.contentView as? SKView)?.preferredFramesPerSecond = frameRate
     }
 
     @objc func quitApp() {
@@ -1784,10 +1807,9 @@ import ServiceManagement
         let generation = pauseGeneration
         if !scene.isPaused && !stopRequested {
             stopRequested = true
-            scene.hearth.stopSound()
             scene.snowfallEnabled = false
             scene.clearAll()
-            (window.contentView as? SKView)?.isPaused = false
+            setOverlayRenderingPaused(false)
             refreshStatusTitle()
             refreshSettingsView()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
@@ -1796,8 +1818,8 @@ import ServiceManagement
                       self.stopRequested else { return }
                 self.scene.clearAll()
                 self.scene.isPaused = true
-                (self.window.contentView as? SKView)?.isPaused = true
-                self.window.orderOut(nil)
+                self.setOverlayRenderingPaused(true)
+                self.hideOverlays()
             }
         } else {
             stopRequested = false
@@ -1806,8 +1828,8 @@ import ServiceManagement
             scene.clearAll()
             scene.snowfallEnabled = true
             scene.isPaused = false
-            (window.contentView as? SKView)?.isPaused = false
-            window.orderFrontRegardless()
+            setOverlayRenderingPaused(false)
+            showOverlays()
             refreshStatusTitle()
             refreshSettingsView()
         }
@@ -1836,7 +1858,9 @@ import ServiceManagement
 
     @objc func screensChanged() {
         guard let screen = NSScreen.screens.first else { return }
-        window.setFrame(screen.frame, display: true)
-        (window.contentView as? SKView)?.preferredFramesPerSecond = targetFrameRate()
+        if window.frame != screen.frame { window.setFrame(screen.frame, display: true) }
+        if garlandWindow.frame != screen.frame { garlandWindow.setFrame(screen.frame, display: true) }
+        scene.noteSpaceChange()
+        updateOverlayFrameRate()
     }
 }
