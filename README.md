@@ -4,7 +4,7 @@ Hearthfall is an offline macOS menu-bar app for desktop snow and Christmas effec
 
 Click the snowflake to open the controls and choose a weather mode. Turn on Frost and sweep the pointer through it. Toggle Frost off and on to reset it.
 
-Move a window gently to carry its snow with it, or shake it to send clumps tumbling onto the ledges below. Sweep the pointer sideways through settled snow to roll a snowball. Roll it toward a cartoon buddy or drop it from above to see how they play. Drag and stack three snowballs to build a snowman.
+Move a window gently to carry its snow with it, or shake it to send clumps tumbling onto the ledges below. Sweep the pointer sideways through settled snow to roll a snowball. Roll it toward a cartoon buddy or drop it from above to see how they play. Drag and stack three snowballs to build a snowman. Double-click snowballs or snowmen to turn them to powder, or double-click a buddy or tree to send it hopping aside.
 
 ## Privacy
 

@@ -420,7 +420,7 @@ extension SnowScene {
             .rotate(toAngle: -0.11, duration: 0.10),
             .rotate(toAngle: 0.06, duration: 0.08),
             .rotate(toAngle: 0, duration: 0.08),
-        ]))
+        ]), withKey: "treeTap")
         let top = CGPoint(x: tr.node.position.x, y: tr.node.position.y + 46 * tr.currentScale)
         spawnBurstParticles(at: top, hearts: true)
         for _ in 0..<8 {

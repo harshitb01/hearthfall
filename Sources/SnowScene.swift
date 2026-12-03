@@ -77,6 +77,19 @@ final class SnowScene: SKScene {
     var dragTarget = CGPoint.zero
     var dragOffset = CGPoint.zero
     var dragVel = CGVector.zero
+    @MainActor private enum DesktopProp {
+        case buddy(SnowBuddy), tree(ChristmasTree), snowball(Snowball)
+
+        var node: SKNode {
+            switch self {
+            case .buddy(let buddy): return buddy.root
+            case .tree(let tree): return tree.node
+            case .snowball(let ball): return ball.node
+            }
+        }
+    }
+    private var pressedProp: (target: DesktopProp, point: CGPoint, repeated: Bool)?
+    private var lastPropClick: (target: DesktopProp, point: CGPoint, time: TimeInterval)?
     var speckTex: SKTexture?
     var cleanupActive = false
     var cleanupCheckAcc: CGFloat = 0
@@ -149,7 +162,6 @@ final class SnowScene: SKScene {
     var treeRoot = SKNode()
     var trees: [ChristmasTree] = []
     var draggedTree: ChristmasTree?
-    var treeDownPos = CGPoint.zero
     var treeDragOffset = CGPoint.zero
     var meteorAcc: CGFloat = 18.0
     var snowfallEnabled = true
@@ -225,7 +237,6 @@ final class SnowScene: SKScene {
     }
     var buddies: [SnowBuddy] = []
     var draggedBuddy: SnowBuddy?
-    var buddyDownPos = CGPoint.zero
     var buddyDragOffset = CGPoint.zero
     var buddyDragTarget = CGPoint.zero
     var buddyDragVel = CGVector.zero
@@ -342,6 +353,8 @@ final class SnowScene: SKScene {
         activeBall = nil
         lastRollMouse = nil
         dragBall = nil
+        pressedProp = nil
+        lastPropClick = nil
         for b in balls {
             removeDecor(stackOf: b)
             b.node.removeFromParent()
@@ -544,7 +557,9 @@ final class SnowScene: SKScene {
         let hitBuddy = buddyAt(m) != nil
         let hitGift = giftAt(m) != nil
         let hitTree = treeAt(m) != nil
-        let capture = dragBall != nil || draggedBuddy != nil || draggedTree != nil || (!overPanel && (hitBall || hitBuddy || hitGift || hitTree))
+        let repeatClick = recentProp(at: m, time: ProcessInfo.processInfo.systemUptime) != nil
+        let capture = pressedProp != nil || dragBall != nil || draggedBuddy != nil || draggedTree != nil ||
+            (!overPanel && (hitBall || hitBuddy || hitGift || hitTree || repeatClick))
         if w.ignoresMouseEvents == capture { w.ignoresMouseEvents = !capture }
     }
 
@@ -574,22 +589,18 @@ final class SnowScene: SKScene {
     }
 
     override func mouseDown(with event: NSEvent) {
-        let m = event.location(in: self)
+        pressProp(at: event.location(in: self), time: ProcessInfo.processInfo.systemUptime)
+    }
+
+    func pressProp(at m: CGPoint, time: TimeInterval) {
+        pressedProp = nil
+        if let target = recentProp(at: m, time: time) {
+            pressedProp = (target, m, true)
+            return
+        }
+        lastPropClick = nil
         if let buddy = buddyAt(m) {
-            removeParachute(buddy, floatAway: false)
-            if let ln = buddy.ladderNode { ln.removeFromParent(); buddy.ladderNode = nil }
-            buddy.ladderProgress = -1
-            buddy.wallSide = 0
-            buddy.windowPile = nil
-            buddy.falling = false
-            buddy.vx = 0
-            buddy.vy = 0
-            buddy.jellyWobbleT = 0.50
-            draggedBuddy = buddy
-            buddyDownPos = m
-            buddyDragTarget = m
-            buddyDragVel = .zero
-            buddyDragOffset = CGPoint(x: buddy.x - m.x, y: buddy.y - m.y)
+            pressedProp = (.buddy(buddy), m, false)
             return
         }
         if let gi = giftAt(m) {
@@ -607,13 +618,107 @@ final class SnowScene: SKScene {
             return
         }
         if let tr = treeAt(m) {
-            draggedTree = tr
-            tr.falling = false
-            treeDownPos = m
-            treeDragOffset = CGPoint(x: tr.node.position.x - m.x, y: tr.node.position.y - m.y)
-            return
+            pressedProp = (.tree(tr), m, false)
+        } else if Cfg.snowballsEnabled, let ball = ballAt(m) {
+            pressedProp = (.snowball(ball), m, false)
         }
-        guard Cfg.snowballsEnabled, let b = ballAt(m) else { return }
+    }
+
+    private func startDragging(_ prop: DesktopProp, at m: CGPoint) {
+        switch prop {
+        case .buddy(let buddy):
+            detachBuddy(buddy)
+            buddy.windowPile = nil
+            buddy.falling = false
+            buddy.vx = 0
+            buddy.vy = 0
+            buddy.jellyWobbleT = 0.50
+            draggedBuddy = buddy
+            buddyDragTarget = m
+            buddyDragVel = .zero
+            buddyDragOffset = CGPoint(x: buddy.x - m.x, y: buddy.y - m.y)
+        case .tree(let tree):
+            draggedTree = tree
+            tree.falling = false
+            treeDragOffset = CGPoint(x: tree.node.position.x - m.x, y: tree.node.position.y - m.y)
+        case .snowball(let ball):
+            startDraggingSnowball(ball, at: m)
+        }
+    }
+
+    private func recentProp(at point: CGPoint, time: TimeInterval) -> DesktopProp? {
+        guard let click = lastPropClick else { return nil }
+        guard time - click.time <= NSEvent.doubleClickInterval, propIsAvailable(click.target) else {
+            lastPropClick = nil
+            return nil
+        }
+        // The first click can make a buddy hop away from the pointer before the second click.
+        return hypot(point.x - click.point.x, point.y - click.point.y) <= 12 ? click.target : nil
+    }
+
+    private func propIsAvailable(_ prop: DesktopProp) -> Bool {
+        guard prop.node.parent != nil, !prop.node.isHidden else { return false }
+        switch prop {
+        case .buddy(let buddy):
+            return Cfg.dockBuddyEnabled && buddies.contains { $0 === buddy }
+        case .tree(let tree):
+            return Cfg.christmasTreesEnabled && !tree.removing && !tree.falling && trees.contains { $0 === tree }
+        case .snowball(let ball):
+            return Cfg.snowballsEnabled && !ball.falling && !ball.markedForRemoval && balls.contains { $0 === ball }
+        }
+    }
+
+    private func detachBuddy(_ buddy: SnowBuddy) {
+        removeParachute(buddy, floatAway: false)
+        buddy.ladderNode?.removeFromParent()
+        buddy.ladderNode = nil
+        buddy.ladderProgress = -1
+        buddy.wallSide = 0
+    }
+
+    private func clearProp(_ prop: DesktopProp) {
+        switch prop {
+        case .buddy(let buddy):
+            let surface = buddySurfaceBounds(for: buddy)
+            let direction: CGFloat = surface.maxX - buddy.x >= buddy.x - surface.minX ? 1 : -1
+            detachBuddy(buddy)
+            buddy.dir = direction
+            buddy.root.xScale = direction
+            buddy.action = .stroll
+            buddy.timer = 1.3
+            buddy.lastThrowT = t
+            buddy.vx = direction * 245
+            buddy.vy = 235
+            buddy.falling = true
+            buddy.jellyWobbleT = 0.58
+            spawnBurstParticles(at: CGPoint(x: buddy.x, y: buddy.y + 16), hearts: true)
+        case .tree(let tree):
+            let point = tree.node.position
+            let direction: CGFloat = point.x < size.width / 2 ? 1 : -1
+            tree.node.removeAction(forKey: "treeTap")
+            tree.onDock = false
+            tree.windowPile = nil
+            tree.falling = true
+            tree.vx = direction * 235
+            tree.vy = 155
+            tree.rotVel = -direction * 1.4
+            spawnBurstParticles(at: CGPoint(x: point.x, y: point.y + 8), hearts: false)
+        case .snowball(let ball):
+            let parts = stack(from: base(of: ball))
+            for part in parts {
+                poof(part)
+                part.node.run(.sequence([
+                    .group([.scale(to: 0.15, duration: 0.24), .fadeOut(withDuration: 0.24)]),
+                    .removeFromParent(),
+                ]))
+            }
+            balls.removeAll { candidate in parts.contains { $0 === candidate } }
+            if let activeBall, parts.contains(where: { $0 === activeBall }) { self.activeBall = nil }
+            lastRollMouse = nil
+        }
+    }
+
+    private func startDraggingSnowball(_ b: Snowball, at m: CGPoint) {
         if b.below == nil && above(b) != nil {
             // Grabbing the base of a stacked snowman moves the entire snowman together
             b.pile = nil
@@ -642,7 +747,17 @@ final class SnowScene: SKScene {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        let m = event.location(in: self)
+        movePropPress(to: event.location(in: self))
+    }
+
+    func movePropPress(to m: CGPoint) {
+        if let press = pressedProp {
+            guard hypot(m.x - press.point.x, m.y - press.point.y) >= 8 else { return }
+            pressedProp = nil
+            lastPropClick = nil
+            guard propIsAvailable(press.target) else { return }
+            startDragging(press.target, at: press.point)
+        }
         if draggedBuddy != nil {
             buddyDragTarget = m
             return
@@ -655,54 +770,72 @@ final class SnowScene: SKScene {
     }
 
     override func mouseUp(with event: NSEvent) {
+        releaseProp(at: event.location(in: self), time: ProcessInfo.processInfo.systemUptime)
+    }
+
+    func releaseProp(at m: CGPoint, time: TimeInterval) {
+        if let press = pressedProp {
+            pressedProp = nil
+            guard hypot(m.x - press.point.x, m.y - press.point.y) < 8, propIsAvailable(press.target) else {
+                lastPropClick = nil
+                return
+            }
+            if press.repeated {
+                lastPropClick = nil
+                clearProp(press.target)
+            } else {
+                lastPropClick = (press.target, press.point, time)
+                switch press.target {
+                case .buddy(let buddy): triggerBuddyReaction(buddy)
+                case .tree(let tree): triggerTreeTap(tree)
+                case .snowball: break
+                }
+            }
+            return
+        }
         if let tr = draggedTree {
             draggedTree = nil
-            let m = event.location(in: self)
-            if hypot(m.x - treeDownPos.x, m.y - treeDownPos.y) < 8 {
-                triggerTreeTap(tr)
+            let curP = tr.node.position
+            if let dr = dockRect, dr.width > 80,
+               m.x >= dr.minX - 36 && m.x <= dr.maxX + 36 && (m.y >= dr.maxY * 0.42 && curP.y <= dr.maxY + 42) {
+                tr.onDock = true
+                tr.windowPile = nil
+                tr.baseScale = 0.84
+                tr.targetScale = tr.baseScale * (1.0 + CGFloat(tr.giftsHung.count) * 0.14)
+                let inset: CGFloat = 12
+                let usable = max(10, dr.width - inset * 2)
+                tr.anchorFrac = max(0.0, min(1.0, (m.x - (dr.minX + inset)) / usable))
+                tr.targetX = dr.minX + inset + usable * tr.anchorFrac
+                tr.targetY = dr.maxY + Cfg.dockTopOffset - 1
+                tr.falling = false
             } else {
-                let curP = tr.node.position
-                if let dr = dockRect, dr.width > 80,
-                   m.x >= dr.minX - 36 && m.x <= dr.maxX + 36 && (m.y >= dr.maxY * 0.42 && curP.y <= dr.maxY + 42) {
-                    tr.onDock = true
-                    tr.windowPile = nil
-                    tr.baseScale = 0.84
+                var placedOnWindow = false
+                for item in order {
+                    guard let wp = piles[item.id], wp.width > 70,
+                          curP.x >= wp.minX + 16 && curP.x <= wp.minX + wp.width - 16,
+                          abs(curP.y - wp.topY) < 28,
+                          let c = wp.col(at: curP.x), !wp.occ[c] else { continue }
+                    tr.onDock = false
+                    tr.windowPile = wp
+                    tr.windowOffsetX = curP.x - wp.minX
+                    tr.baseScale = 0.80
                     tr.targetScale = tr.baseScale * (1.0 + CGFloat(tr.giftsHung.count) * 0.14)
-                    let inset: CGFloat = 12
-                    let usable = max(10, dr.width - inset * 2)
-                    tr.anchorFrac = max(0.0, min(1.0, (m.x - (dr.minX + inset)) / usable))
-                    tr.targetX = dr.minX + inset + usable * tr.anchorFrac
-                    tr.targetY = dr.maxY + Cfg.dockTopOffset - 1
+                    tr.targetX = curP.x
+                    tr.targetY = wp.topY - 1
                     tr.falling = false
-                } else {
-                    var placedOnWindow = false
-                    for item in order {
-                        guard let wp = piles[item.id], wp.width > 70,
-                              curP.x >= wp.minX + 16 && curP.x <= wp.minX + wp.width - 16,
-                              abs(curP.y - wp.topY) < 28,
-                              let c = wp.col(at: curP.x), !wp.occ[c] else { continue }
-                        tr.onDock = false
-                        tr.windowPile = wp
-                        tr.windowOffsetX = curP.x - wp.minX
-                        tr.baseScale = 0.80
-                        tr.targetScale = tr.baseScale * (1.0 + CGFloat(tr.giftsHung.count) * 0.14)
-                        tr.targetX = curP.x
-                        tr.targetY = wp.topY - 1
-                        tr.falling = false
-                        placedOnWindow = true
-                        break
-                    }
-                    if !placedOnWindow {
-                        tr.onDock = false
-                        tr.windowPile = nil
-                        tr.baseScale = 1.12
-                        tr.targetScale = tr.baseScale * (1.0 + CGFloat(tr.giftsHung.count) * 0.14)
-                        tr.targetX = max(36, min(size.width - 36, curP.x))
-                        tr.targetY = 2
-                        tr.anchorFrac = tr.targetX / max(1, size.width)
-                        if curP.y > 14 {
-                            tr.falling = true; tr.vx = 0; tr.vy = 0; tr.rotVel = 0
-                        }
+                    placedOnWindow = true
+                    break
+                }
+                if !placedOnWindow {
+                    tr.onDock = false
+                    tr.windowPile = nil
+                    tr.baseScale = 1.12
+                    tr.targetScale = tr.baseScale * (1.0 + CGFloat(tr.giftsHung.count) * 0.14)
+                    tr.targetX = max(36, min(size.width - 36, curP.x))
+                    tr.targetY = 2
+                    tr.anchorFrac = tr.targetX / max(1, size.width)
+                    if curP.y > 14 {
+                        tr.falling = true; tr.vx = 0; tr.vy = 0; tr.rotVel = 0
                     }
                 }
             }
@@ -711,12 +844,7 @@ final class SnowScene: SKScene {
         if let buddy = draggedBuddy {
             draggedBuddy = nil
             buddy.body.zRotation = 0
-            let m = event.location(in: self)
-            let speed = hypot(buddyDragVel.dx, buddyDragVel.dy)
-            if hypot(m.x - buddyDownPos.x, m.y - buddyDownPos.y) < 8 && speed < 90 {
-                buddy.y = buddySurfaceBounds(for: buddy).topY
-                triggerBuddyReaction(buddy)
-            } else if (buddy.x <= 68 || buddy.x >= size.width - 68) && buddy.y > 60 {
+            if (buddy.x <= 68 || buddy.x >= size.width - 68) && buddy.y > 60 {
                 // 拖拽到桌面左/右边缘松手：直接紧紧吸附到屏幕侧面，等一会儿自己跳下来
                 attachBuddyToWall(buddy, side: buddy.x < size.width * 0.5 ? -1 : 1)
             } else {

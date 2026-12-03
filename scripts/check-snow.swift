@@ -99,7 +99,88 @@ import SpriteKit
 
         checkBuddySnowballs(scene, floor: floor, ledge: ledge, dt: dt)
         checkGiftSupports(dt: dt)
+        checkPropClicks(dt: dt)
         print("Snow physics checks passed.")
+    }
+
+    static func checkPropClicks(dt: CGFloat) {
+        let scene = SnowScene(size: CGSize(width: 640, height: 480))
+        scene.tex = makeFlakeTexture()
+        scene.clumpTex = makeClumpTexture()
+        let ballTexture = makeSnowballTexture()
+        let specks = makeSpeckTexture()
+        let floor = Pile(minX: 0, topY: 0, width: 640, maxH: 20, parent: scene.world)
+        scene.ground = floor
+        let interval = NSEvent.doubleClickInterval / 2
+
+        func tap(_ point: CGPoint, at time: TimeInterval) {
+            scene.pressProp(at: point, time: time)
+            scene.releaseProp(at: point, time: time)
+        }
+
+        func ball(x: CGFloat, y: CGFloat) -> Snowball {
+            let ball = Snowball(body: ballTexture, specks: specks)
+            ball.r = 8
+            ball.x = x
+            ball.y = y
+            ball.layout()
+            scene.world.addChild(ball.node)
+            scene.balls.append(ball)
+            return ball
+        }
+
+        let base = ball(x: 180, y: 8)
+        base.pile = floor
+        let top = ball(x: 180, y: 23)
+        top.below = base
+        let head = CGPoint(x: top.x, y: top.y)
+        tap(head, at: 10)
+        precondition(base.pile === floor && top.below === base, "A single click should keep a snowman intact")
+        tap(head, at: 10 + interval)
+        precondition(scene.balls.isEmpty && !scene.flakes.isEmpty, "Double-clicking any tier should dissolve the whole stack")
+
+        let throwable = ball(x: 300, y: 8)
+        throwable.pile = floor
+        let snowball = CGPoint(x: throwable.x, y: throwable.y)
+        tap(snowball, at: 20)
+        scene.pressProp(at: snowball, time: 20 + interval)
+        let end = CGPoint(x: 345, y: 140)
+        scene.movePropPress(to: end)
+        scene.stepDrag(throwable, dt)
+        scene.releaseProp(at: end, time: 20 + interval)
+        precondition(throwable.falling && throwable.thrownByPlayer && throwable.node.parent != nil,
+                     "Dragging on the second click should still throw the ball")
+
+        let buddy = scene.spawnSingleBuddy(kind: .penguin, animatePop: false)
+        buddy.x = 125
+        buddy.y = 0
+        buddy.root.position = CGPoint(x: buddy.x, y: buddy.y)
+        let face = CGPoint(x: buddy.x, y: buddy.y + 22)
+        tap(face, at: 30)
+        buddy.x += 40
+        buddy.root.position.x = buddy.x
+        tap(face, at: 30 + interval)
+        precondition(buddy.falling && buddy.vx > 0, "A second click should reach the same moving buddy")
+
+        let treeNode = scene.makeChristmasTree(scale: 1, phase: 0)
+        treeNode.position = CGPoint(x: 480, y: 2)
+        scene.treeRoot.addChild(treeNode)
+        let tree = SnowScene.ChristmasTree(node: treeNode, onDock: false, anchorFrac: 0.75, baseScale: 1, x: 480, y: 2)
+        scene.trees.append(tree)
+        let branches = CGPoint(x: 480, y: 35)
+        tap(branches, at: 40)
+        tap(branches, at: 40 + NSEvent.doubleClickInterval + 0.1)
+        precondition(!tree.falling, "Separate clicks should keep playing the regular tree reaction")
+        tap(branches, at: 40 + NSEvent.doubleClickInterval + 0.1 + interval)
+        for _ in 0..<22 { scene.stepTrees(dt) }
+        precondition(!tree.falling && tree.node.position.x < 410, "A double-click should move the tree away")
+
+        let (box, halfH) = scene.makeChristmasGiftBox(style: 0)
+        box.position = CGPoint(x: 540, y: 80)
+        scene.world.addChild(box)
+        scene.droppedGifts.append(SnowScene.DroppedGift(node: box, vel: .zero, rotVel: 0, halfH: halfH))
+        tap(box.position, at: 50)
+        precondition(scene.droppedGifts.isEmpty, "A gift should still open on one click")
     }
 
     static func checkGiftSupports(dt: CGFloat) {
