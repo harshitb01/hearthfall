@@ -4,3 +4,5 @@
 *.xcuserstate
 xcuserdata/
 __pycache__/
+/Windows/**/bin/
+/Windows/**/obj/

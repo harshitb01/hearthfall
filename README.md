@@ -1,12 +1,28 @@
 # Hearthfall
 
-Hearthfall is an offline macOS menu-bar app for desktop snow and Christmas effects. It builds on the MIT-licensed SnowTale v1.0.0 project. The frost, app icon, and desktop weather artwork are original to this fork. The cabin backdrop is drawn in Swift. The five built-in songs are Kevin MacLeod's original recordings, stored as local MP3 audio.
+Hearthfall brings offline desktop snow and Christmas effects to macOS and Windows. It builds on the MIT-licensed SnowTale v1.0.0 project. The frost, app icon, and desktop weather artwork are original to this fork. The macOS cabin backdrop is drawn in Swift. The five built-in songs are Kevin MacLeod's original recordings, stored as local MP3 audio.
 
 Click the snowflake to open the controls and choose a weather mode. Turn on Frost and sweep the pointer through it. Toggle Frost off and on to reset it.
 
 Move a window gently to carry its snow with it, or shake it to send clumps tumbling onto the ledges below. Sweep the pointer sideways through settled snow to roll a snowball. Roll it toward a cartoon buddy or drop it from above to see how they play. Drag and stack three snowballs to build a snowman. Double-click snowballs or snowmen to turn them to powder, or double-click a buddy or tree to send it hopping aside.
 
-## Privacy
+## Windows
+
+Extract the complete Windows package and open `Hearthfall.exe`. The packaged runtime is included. Click the Hearthfall icon in the notification area to reopen the controls.
+
+The Windows version runs on the primary display. It has snow on moving windows, frost, rain, leaves, fireflies, interactive snowballs and snowmen, cartoon buddies, trees, Santa’s gifts, a snowplow, desktop string lights, and local music. The cabin screensaver and automatic login are currently macOS features.
+
+Turn off **Track window edges for snow** to stop reading other applications' window geometry. With tracking off, the string lights appear while the desktop is in front. Windows preferences are stored under `%LOCALAPPDATA%\Hearthfall`.
+
+Build from the repository root with the .NET 10 SDK. The project supports cross-compilation on macOS.
+
+```sh
+dotnet publish Windows/Hearthfall.Windows.csproj -c Release -r win-x64 --self-contained true -o build/hearthfall-win-x64
+dotnet publish Windows/Hearthfall.Windows.csproj -c Release -r win-arm64 --self-contained true -o build/hearthfall-win-arm64
+dotnet run --project Windows/tests/Hearthfall.Checks.csproj -c Release
+```
+
+## macOS privacy
 
 The Apple App Sandbox blocks incoming and outgoing network connections. The app uses no Accessibility, Input Monitoring, or Screen Recording permissions. Its overlay uses pointer position and can read window bounds and limited window metadata to place effects. Turn off **Privacy… → Use window positions for snow** to stop querying other apps' windows. This also disables automatic detection of full-screen windows.
 
@@ -16,7 +32,7 @@ The bundled recordings contain only the original MP3 audio frames. The build che
 
 The build verifies the bundle signature and checks that App Sandbox and Hardened Runtime are enabled for both architectures. It fails if a permission outside the current allowlist is added. Run `./scripts/check-privacy.py` by itself for a source entitlement check, or pass a signed app bundle to verify the build too.
 
-## Build
+## macOS build
 
 On macOS with the free Xcode command-line tools, run `./make-app.sh` from this folder. It produces `build/Hearthfall.app` for Intel and Apple silicon. An optional argument specifies a different output directory. The script leaves existing apps in place.
 
