@@ -8,7 +8,7 @@ Move a window gently to carry its snow with it, or shake it to send clumps tumbl
 
 ## Windows
 
-Extract the complete Windows package and open `Hearthfall.exe`. The packaged runtime is included. Click the Hearthfall icon in the notification area to reopen the controls.
+Download the Windows ZIP for your architecture (x64 or Arm64) from [GitHub Releases](https://github.com/harshitb01/hearthfall/releases) and install the matching [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/10.0). Extract the complete Windows package and open `Hearthfall.exe`. Click the Hearthfall icon in the notification area to reopen the controls.
 
 The Windows version runs on the primary display. It has snow on moving windows, frost, rain, leaves, fireflies, interactive snowballs and snowmen, cartoon buddies, trees, Santa’s gifts, a snowplow, desktop string lights, and local music. The cabin screensaver and automatic login are currently macOS features.
 
@@ -17,10 +17,12 @@ Turn off **Track window edges for snow** to stop reading other applications' win
 Build from the repository root with the .NET 10 SDK. The project supports cross-compilation on macOS.
 
 ```sh
-dotnet publish Windows/Hearthfall.Windows.csproj -c Release -r win-x64 --self-contained true -o build/hearthfall-win-x64
-dotnet publish Windows/Hearthfall.Windows.csproj -c Release -r win-arm64 --self-contained true -o build/hearthfall-win-arm64
+dotnet publish Windows/Hearthfall.Windows.csproj -c Release -r win-x64 --self-contained false -o build/hearthfall-win-x64-framework-dependent
+dotnet publish Windows/Hearthfall.Windows.csproj -c Release -r win-arm64 --self-contained false -o build/hearthfall-win-arm64-framework-dependent
 dotnet run --project Windows/tests/Hearthfall.Checks.csproj -c Release
 ```
+
+When distributing a Windows build, include `LICENSE.TXT` and `THIRD-PARTY-NOTICES.TXT` from the `Microsoft.NETCore.App.Host.win-x64` or `Microsoft.NETCore.App.Host.win-arm64` pack used to build its launcher. Keep these alongside the Hearthfall notices under a separate folder such as `dotnet-notices/`.
 
 ## macOS privacy
 
@@ -40,6 +42,6 @@ The build uses the macOS SDK and standard Python library. Building and using the
 
 ## Use and modification
 
-SnowTale's MIT License grants permission to use, modify, and redistribute its source at no charge. Keep the upstream copyright and license notices with any distributed copies. [Upstream license](https://github.com/zeyu-snowtale/SnowTale/blob/v1.0.0/LICENSE)
+Hearthfall's code is available under the [MIT License](LICENSE), including the portions from [SnowTale v1.0.0](https://github.com/zeyu-snowtale/SnowTale/blob/v1.0.0/LICENSE). Keep the copyright and license notices with any distributed copies.
 
-The cabin illustration is in [WinterBackdrop.swift](Sources/WinterBackdrop.swift). The bundled recordings and earlier cabin photo are credited in [LICENSE](LICENSE).
+The bundled recordings use a separate attribution license. See [Third-party notices](THIRD-PARTY-NOTICES.md) for the music credits and license.

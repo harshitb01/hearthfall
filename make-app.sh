@@ -36,7 +36,7 @@ wait "$intel_job" || compile_result=1
 lipo -create "$stage/hearthfall-arm64" "$stage/hearthfall-x86_64" -output "$bundle/Contents/MacOS/Hearthfall"
 strip -x "$bundle/Contents/MacOS/Hearthfall"
 
-cp LICENSE "$bundle/Contents/Resources/"
+cp LICENSE THIRD-PARTY-NOTICES.md "$bundle/Contents/Resources/"
 if [[ -f assets/Hearthfall.icns ]]; then
     cp assets/Hearthfall.icns "$bundle/Contents/Resources/"
 fi
