@@ -152,7 +152,8 @@ import ServiceManagement
         scene.onFullscreenChange = { [weak self] isFS in
             self?.handleFullscreenState(isFS)
         }
-        window = makeOverlayWindow(frame: screen.frame, level: .screenSaver, scene: scene)
+        let behindDock = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) - 1)
+        window = makeOverlayWindow(frame: screen.frame, level: behindDock, scene: scene)
         showOverlays()
 
         HolidayPlayer.shared.onStateChange = { [weak self] in
