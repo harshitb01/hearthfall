@@ -17,6 +17,10 @@ import ServiceManagement
     let auroraSaver = AuroraScreensaverController()
     var hiddenForFullscreen = false
     var stopRequested = false
+    /// Displays asleep or the login session switched away. Tracked on its own because
+    /// pausing an SKView also pauses its scene, so `scene.isPaused` can't tell a
+    /// display-sleep pause from the user's pause.
+    private var renderingSuspended = false
     var pauseGeneration = 0
     private var lastStatusClickT: TimeInterval = 0
     private var speedPreviewTimer: Timer?
@@ -239,18 +243,20 @@ import ServiceManagement
     @objc func spaceChanged() {
         scene.noteSpaceChange()
         if hiddenForFullscreen { handleFullscreenState(detectFullscreenWindow()) }
-        guard !scene.isPaused, !stopRequested, !hiddenForFullscreen else { return }
+        guard !renderingSuspended, !stopRequested, !hiddenForFullscreen else { return }
         showOverlays()
         setOverlayRenderingPaused(false)
         refreshStatusTitle()
     }
 
     @objc func suspendRendering() {
+        renderingSuspended = true
         setOverlayRenderingPaused(true)
     }
 
     @objc func resumeRendering() {
-        guard !scene.isPaused, !stopRequested, !hiddenForFullscreen else { return }
+        renderingSuspended = false
+        guard !stopRequested, !hiddenForFullscreen else { return }
         setOverlayRenderingPaused(false)
         refreshStatusTitle()
     }
@@ -1806,7 +1812,7 @@ import ServiceManagement
     @objc func togglePause() {
         pauseGeneration += 1
         let generation = pauseGeneration
-        if !scene.isPaused && !stopRequested {
+        if !stopRequested {
             stopRequested = true
             scene.snowfallEnabled = false
             scene.clearAll()
