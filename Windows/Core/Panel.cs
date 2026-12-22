@@ -34,7 +34,7 @@ internal sealed class Panel : IDisposable
     public static readonly string[] WeatherNames = ["Snow", "Rain", "Leaves", "Fireflies", "Clear Skies"];
     internal static readonly Ink Title = Ink.CalGray(.99), Soft = Ink.Cal(.80, .86, .98, .78), CardRim = Ink.Cal(.72, .82, 1, .16);
     private static readonly Ink card = Ink.Cal(.13, .17, .33, .82);
-    private static readonly int[] reindeerMinutes = [1, 5, 10, 30], plowMinutes = [1, 3, 5, 10], idleSeconds = [0, 30, 60, 180, 300, 600];
+    internal static readonly int[] ReindeerMinutes = [1, 5, 10, 30], PlowMinutes = [1, 3, 5, 10], IdleSeconds = [0, 30, 60, 180, 300, 600];
     private const int TracksShown = 5;
 
     private readonly IPanelHost host;
@@ -222,7 +222,7 @@ internal sealed class Panel : IDisposable
             Push(c, popup, false);
             c.Text(WeatherNames[(int)Scene.Weather], popup.Frame.X + 10, 50.5, Face.Regular, 13, Glass(.85), -.004);
             Symbols.Draw(c, Symbol.Chevrons, popup.Frame.MaxX - 11.5, 45, 1, Glass(.85));
-        }) { Watch = () => (int)Scene.Weather });
+        }) { Watch = () => (int)Scene.Weather, Detail = () => WeatherNames[(int)Scene.Weather] });
         pause = Pill(new(419.5, 32.5, 61, 26), "Pause", () => host.IsPaused ? new(" Resume", Symbol: Symbol.Play) : new(" Pause", Symbol: Symbol.Pause),
             new(11, Face.Semibold, 13, 17) { Fill = Accent.Red.Ink(.92), Lit = Accent.Mint.Ink(.92), Ink = Ink.White }, host.TogglePause, () => host.IsPaused, Role.Toggle);
         Pill(new(488.5, 32.5, 26.5, 26), "Quit Hearthfall", new Caption("", Symbol: Symbol.Cross), new(11, Face.Bold, 13, 17) { Fill = Glass(.09) }, host.Quit);
@@ -288,9 +288,10 @@ internal sealed class Panel : IDisposable
             var row = i;
             int Track() => FirstTrack + row;
             string Name() => Track() < Music.Tracks.Count ? $"{Track() + 1}. {Music.Tracks[Track()].Title}" : "";
-            rows[i] = Pill(new(23, 373.5 + i * 25.5, 228, 22), $"Track {i + 1}", () => Name(),
+            rows[i] = Pill(new(23, 373.5 + i * 25.5, 228, 22), "Song", () => Name(),
                 new(10.5, Face.Medium, 7, 14.5) { Fill = Glass(.04), Lit = Accent.Cyan.Ink(.24), Dot = true, Left = true },
                 () => Music.Play(Track()), () => Track() == Music.Index, Role.Choice);
+            rows[i].Detail = Name;
         }
 
         var side = new Style(10.5, Face.Bold, 12, 15.5);
@@ -322,7 +323,7 @@ internal sealed class Panel : IDisposable
 
         Say("Fly every", 23, 653, 9.5, Face.Regular, Soft);
         double[] at = [69, 115.5, 162, 208.5];
-        for (var i = 0; i < 4; i++) Minutes(at[i], 640.5, 42.5, "Fly", reindeerMinutes[i], Accent.Cyan.Ink(.42), () => Cfg.ReindeerInterval, v => Cfg.ReindeerInterval = v);
+        for (var i = 0; i < 4; i++) Minutes(at[i], 640.5, 42.5, "Fly", ReindeerMinutes[i], Accent.Cyan.Ink(.42), () => Cfg.ReindeerInterval, v => Cfg.ReindeerInterval = v);
 
         Say(new(" Trees", Icon.Tree), 23, 680, 10.5, Face.Semibold);
         Pill(new(114, 667, 47, 19), "Add a tree", "+ Tree", new(9, Face.Semibold, 7, 13) { Fill = Accent.Mint.Ink(.28) }, () => { if (IsRunning) Scene.AddExtraTree(); });
@@ -422,7 +423,7 @@ internal sealed class Panel : IDisposable
         }, () => FormattableString.Invariant($"{Cfg.PlowSpeedScale:0.0}x"), "Slow", "Fast", Symbol.Gauge, Accent.Red.Ink(), Accent.Gold.Ink(), Ink.Rgb(.55, .16, .10));
         Say("Plow every", 280, 589, 9.5, Face.Regular, Soft);
         double[] at = [334, 380, 425.5, 471.5], widths = [42, 41.5, 42, 41.5];
-        for (var i = 0; i < 4; i++) Minutes(at[i], 576.5, widths[i], "Plow", plowMinutes[i], Accent.Gold.Ink(.45), () => Cfg.SweepInterval, v => Cfg.SweepInterval = v);
+        for (var i = 0; i < 4; i++) Minutes(at[i], 576.5, widths[i], "Plow", PlowMinutes[i], Accent.Gold.Ink(.45), () => Cfg.SweepInterval, v => Cfg.SweepInterval = v);
     }
 
     private void BuildLights()
@@ -467,8 +468,9 @@ internal sealed class Panel : IDisposable
         Pill(new(119, 816.5, 110, 23), "Open at Login", new Caption(" Open at Login", Symbol: Symbol.Power), toggle, host.ToggleOpensAtLogin, () => host.OpensAtLogin, Role.Toggle);
         Pill(new(236, 816.5, 97.5, 23), "Cabin Scene", new Caption(" Cabin Scene", Icon.Tree), new(10, Face.Semibold, 12, 15) { Fill = Accent.Violet.Ink(.34) }, host.StartCabinScene);
         idle = Pill(new(340.5, 816.5, 54.5, 23), "Start the cabin scene when idle", () => new(IdleLabel, Symbol: Symbol.Timer),
-            new(9.5, Face.Medium, 12, 14.5) { Dot = true }, () => Cfg.ScreensaverIdleSeconds = idleSeconds[(Array.IndexOf(idleSeconds, Cfg.ScreensaverIdleSeconds) + 1) % idleSeconds.Length],
+            new(9.5, Face.Medium, 12, 14.5) { Dot = true }, () => Cfg.ScreensaverIdleSeconds = IdleSeconds[(Array.IndexOf(IdleSeconds, Cfg.ScreensaverIdleSeconds) + 1) % IdleSeconds.Length],
             () => Cfg.ScreensaverIdleSeconds > 0, Role.Toggle, "Start the cabin scene when the PC is idle.");
+        idle.Detail = () => IdleLabel.Trim();
         tip = Add(new Item(new(409, 820, 116, 16), c => c.Text(Lettering.Fit("Sweep snow to roll a ball", Face.Regular, 9.5, tip.Frame.Width), tip.Frame.X, 831, Face.Regular, 9.5, Soft)));
     }
 

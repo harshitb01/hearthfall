@@ -5,7 +5,10 @@ using System.Linq;
 namespace Hearthfall;
 
 /// <summary>An open window in scene coordinates. <paramref name="Host"/> is the size of the screen it mostly sits on.</summary>
-internal readonly record struct DesktopWindow(nint Id, Box Frame, Sz Host, bool Maximized = false);
+internal readonly record struct DesktopWindow(nint Id, Box Frame, Sz Host, bool Maximized = false)
+{
+    public bool IsFullscreen => !Maximized && Frame.Width >= Host.Width * .99 && Frame.Height >= Host.Height * .99;
+}
 
 /// <summary>
 /// What the desktop looks like right now, front window first. <paramref name="TaskbarTop"/> is how far the taskbar rises above
@@ -22,7 +25,7 @@ internal sealed record DesktopSnapshot(IReadOnlyList<DesktopWindow> Windows, dou
 /// </summary>
 internal sealed partial class SnowScene : Stage
 {
-    // Window handles are never negative on Windows, so these cannot clash with one.
+    // No window has one of these as its handle.
     private const nint GroundId = -4, LooseId = -3;
     /// <summary>Snow kicked up by friends and trees. On a taskbar it starts out clear of the drift.</summary>
     private nint UnderfootId => onTaskbar ? GroundId : LooseId;
@@ -48,10 +51,11 @@ internal sealed partial class SnowScene : Stage
     private Pt dragTarget, dragOffset;
     private Vec dragVel;
     private double spaceGraceUntil, cleanupCheckElapsed;
-    private bool hasFullscreenApp;
 
     public readonly FrostEffect Frost = new();
     public bool SnowfallEnabled = true;
+    /// <summary>An app filled the main screen when the windows were last read.</summary>
+    public bool HasFullscreenApp { get; private set; }
     public Weather Weather { get; private set; }
 
     // Supplied by the app.
@@ -839,8 +843,6 @@ internal sealed partial class SnowScene : Stage
 
     internal static double Hypot(double x, double y) => Math.Sqrt(x * x + y * y);
 
-    private Pile? LandingSurface(double x, double top, double bottom) => SnowContact(new(x, top), new(x, bottom))?.Pile;
-
     /// <summary>The first surface crossed while moving down from one point to another.</summary>
     private (Pile Pile, int Col, double X)? SnowContact(Pt start, Pt end, bool includeWindows = true, nint? ignoring = null, double below = double.MaxValue)
     {
@@ -924,14 +926,14 @@ internal sealed partial class SnowScene : Stage
             foreach (var w in snapshot.Windows)
             {
                 if (w.Frame.Width < 80 || w.Frame.Height < 40) continue;
-                if (!w.Maximized && w.Frame.Width >= w.Host.Width * .99 && w.Frame.Height >= w.Host.Height * .99) { foundFullscreen = true; continue; }
+                if (w.IsFullscreen) { foundFullscreen = true; continue; }
                 // Maximised windows are the backdrop: snow falls through them and collects at the bottom.
                 if (w.Maximized || w.Frame.Width >= w.Host.Width * .92 && w.Frame.Height >= w.Host.Height * .85) continue;
                 windows.Add((w.Id, w.Frame));
             }
-        if (foundFullscreen != hasFullscreenApp)
+        if (foundFullscreen != HasFullscreenApp)
         {
-            hasFullscreenApp = foundFullscreen;
+            HasFullscreenApp = foundFullscreen;
             spaceGraceUntil = t + 1;
             FullscreenChanged?.Invoke(foundFullscreen);
         }

@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 
 namespace Hearthfall;
 
@@ -123,9 +122,10 @@ internal abstract class Motion
             {
                 step ??= motion.begin(node);
                 elapsed += time;
-                var done = elapsed >= motion.Duration - 1e-9;
+                // As in SpriteKit, even a step of no length waits for some time to pass.
+                var done = elapsed > 0 && elapsed >= motion.Duration - 1e-9;
                 time = done ? Math.Max(0, elapsed - motion.Duration) : 0;
-                step(done ? 1 : Ease(motion.Timing, elapsed / motion.Duration));
+                step(done ? 1 : motion.Duration > 0 ? Ease(motion.Timing, elapsed / motion.Duration) : 0);
                 return done;
             }
         }

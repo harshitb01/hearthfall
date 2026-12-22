@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 
 namespace Hearthfall;
 
@@ -6,6 +7,27 @@ namespace Hearthfall;
 internal static class Chimes
 {
     public const int SampleRate = 44100;
+
+    /// <summary>Samples as a sound file.</summary>
+    public static byte[] Wave(short[] samples)
+    {
+        using var file = new MemoryStream(44 + samples.Length * 2);
+        using var data = new BinaryWriter(file);
+        data.Write("RIFF"u8);
+        data.Write(36 + samples.Length * 2);
+        data.Write("WAVEfmt "u8);
+        data.Write(16);
+        data.Write((short)1);                // PCM
+        data.Write((short)1);                // mono
+        data.Write(SampleRate);
+        data.Write(SampleRate * 2);          // bytes per second
+        data.Write((short)2);                // bytes per sample
+        data.Write((short)16);
+        data.Write("data"u8);
+        data.Write(samples.Length * 2);
+        foreach (var sample in samples) data.Write(sample);
+        return file.ToArray();
+    }
 
     private static short Sample(double value) => (short)(Math.Clamp(value, -1, 1) * short.MaxValue);
 

@@ -43,12 +43,24 @@ internal static class Symbols
         canvas.Save();
         canvas.Translate(x, y);
         canvas.Zoom(scale, scale);
-        foreach (var (path, width, rounded, cap) in drawing)
+        // A see-through symbol fades as a whole. Otherwise its lines would show through each other.
+        var opaque = colour with { A = 1 };
+        canvas.Layer(Reach(drawing), colour.A, layer =>
         {
-            if (width == 0 || rounded) canvas.Fill(path, colour);
-            if (width > 0) canvas.Stroke(path, colour, width, cap);
-        }
+            foreach (var (path, width, rounded, cap) in drawing)
+            {
+                if (width == 0 || rounded) layer.Fill(path, opaque);
+                if (width > 0) layer.Stroke(path, opaque, width, cap);
+            }
+        });
         canvas.Restore();
+    }
+
+    private static Box Reach(Part[] drawing)
+    {
+        var box = drawing[0].Path.Bounds;
+        foreach (var part in drawing) box = box.Union(part.Path.Bounds.Inset(-part.Width, -part.Width));
+        return box;
     }
 
     private static Part Fill(string svg) => new(VectorPath.Parse(svg));
@@ -91,15 +103,16 @@ internal static class Symbols
                 return [Fill("M25.8 -66 L79.4 -79 V-64 L30 -52 V-5 H25.8 Z M75.2 -72 H79.4 V-18 H75.2 Z"),
                     new(new VectorPath().Add(head, Affine.Translation(17.5, -2))), new(new VectorPath().Add(head, Affine.Translation(66.9, -15)))];
             case Symbol.Flake:
-                var arms = new VectorPath();
-                var twigs = new VectorPath();
+                // The arms narrow towards the middle, and the twigs run parallel to the neighbouring arms.
+                VectorPath arms = new(), tapers = new(), twigs = new();
                 for (var i = 0; i < 6; i++)
                 {
                     var turn = Affine.Rotation(i * Math.PI / 3);
-                    arms.Add(VectorPath.Parse("M0 0 V-4.85"), turn);
-                    twigs.Add(VectorPath.Parse("M-1.5 -4.05 L0 -2.95 L1.5 -4.05"), turn);
+                    arms.Add(VectorPath.Parse("M0 -2.32 V-4.86"), turn);
+                    tapers.Add(VectorPath.Parse("M-.275 0 L-.4535 -2.32 H.4535 L.275 0 Z"), turn);
+                    twigs.Add(VectorPath.Parse("M-1.435 -3.98 L0 -3.15 L1.435 -3.98"), turn);
                 }
-                return Placed(1, 1, 0, .2, new(arms, .84), new(twigs, .7));
+                return Placed(1, 1, 0, .2, new(tapers), new(arms, .907), new(twigs, .779));
             case Symbol.Cluster:
                 return Placed(1, 1, -.45, .8, Disc(0, 0, 1.63, 1.63), Disc(-3.6, 0, 1.63, 1.63), Disc(3.6, 0, 1.63, 1.63),
                     Disc(-1.8, -3.15, 1.63, 1.63), Disc(1.8, -3.15, 1.63, 1.63), Disc(-1.8, 3.15, 1.63, 1.63), Disc(1.8, 3.15, 1.63, 1.63));

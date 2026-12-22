@@ -39,7 +39,10 @@ internal enum Role { Button, Toggle, Choice, Slider, Stepper, Menu }
 internal class Control(Box frame, Role role, string name, Action act, Action<Canvas> draw) : Item(frame, draw)
 {
     public readonly Role Role = role;
-    public readonly string Name = name;
+    /// <summary>What a screen reader calls it.</summary>
+    public string Name => Detail is null ? name : $"{name}: {Detail()}";
+    /// <summary>What it shows at the moment, if that isn't clear from the name.</summary>
+    public Func<string>? Detail;
     public Func<bool>? IsOn;
     public string? Tip;
     /// <summary>The standard push buttons act on release; the panel's own act at once.</summary>

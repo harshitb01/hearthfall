@@ -1,6 +1,6 @@
 # Hearthfall
 
-Hearthfall brings offline desktop snow and Christmas effects to macOS and Windows. It builds on the MIT-licensed SnowTale v1.0.0 project. The frost, app icon, and desktop weather artwork are original to this fork. The macOS cabin backdrop is drawn in Swift. The five built-in songs are Kevin MacLeod's original recordings, stored as local MP3 audio.
+Hearthfall brings offline desktop snow and Christmas effects to macOS and Windows. It builds on the MIT-licensed SnowTale v1.0.0 project. The frost, app icon, and desktop weather artwork are original to this fork. The cabin backdrop is drawn in code. The five built-in songs are Kevin MacLeod's original recordings, stored as local MP3 audio.
 
 Click the snowflake to open the controls and choose a weather mode. Turn on Frost and sweep the pointer through it. Toggle Frost off and on to reset it.
 
@@ -8,11 +8,11 @@ Move a window gently to carry its snow with it, or shake it to send clumps tumbl
 
 ## Windows
 
-Download the Windows ZIP for your architecture (x64 or Arm64) from [GitHub Releases](https://github.com/harshitb01/hearthfall/releases) and install the matching [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/10.0). Extract the complete Windows package and open `Hearthfall.exe`. Click the Hearthfall icon in the notification area to reopen the controls.
+Download the Windows ZIP for your architecture (x64 or Arm64) from [GitHub Releases](https://github.com/harshitb01/hearthfall/releases) and install the matching [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/10.0). Extract the complete Windows package and open `Hearthfall.exe`. The controls open by themselves the first time. After that, click the snowflake in the notification area. If Windows has tucked the snowflake away, open `Hearthfall.exe` again to show the controls.
 
-The Windows version runs on the primary display. It has snow on moving windows, frost, rain, leaves, fireflies, interactive snowballs and snowmen, cartoon buddies, trees, Santa’s gifts, a snowplow, desktop string lights, and local music. The cabin screensaver and automatic login are currently macOS features.
+The Windows version has the same scene, buddies, control panel, cabin screensaver, and sounds as the macOS version. It runs on the primary display. The taskbar takes the place of the Dock, and the buddies and trees that belong on the Dock use the middle of the taskbar. A taskbar spans the whole screen, so the buddies never need their ladders. The string lights hang in front of the desktop icons. Text is drawn with the Inter typeface because Apple's system font is only licensed for Apple devices.
 
-Turn off **Track window edges for snow** to stop reading other applications' window geometry. With tracking off, the string lights appear while the desktop is in front. Windows preferences are stored under `%LOCALAPPDATA%\Hearthfall`.
+Turn off **Privacy… → Use window positions for snow** to stop reading other apps' windows. This also disables automatic detection of full-screen apps. Hearthfall still follows the taskbar. The code opens no network connections, but unlike on macOS no sandbox enforces this. Settings are stored under `%LOCALAPPDATA%\Hearthfall`. Open at Login is opt-in and appears among the startup apps in Windows Settings.
 
 Build from the repository root with the .NET 10 SDK. The project supports cross-compilation on macOS.
 
@@ -21,6 +21,8 @@ dotnet publish Windows/Hearthfall.Windows.csproj -c Release -r win-x64 --self-co
 dotnet publish Windows/Hearthfall.Windows.csproj -c Release -r win-arm64 --self-contained false -o build/hearthfall-win-arm64-framework-dependent
 dotnet run --project Windows/tests/Hearthfall.Checks.csproj -c Release
 ```
+
+The last command runs the checks, which also work on macOS. They cover everything except the thin layer that talks to Windows. Add `-- 7` or another number to try them with other snow.
 
 When distributing a Windows build, include `LICENSE.TXT` and `THIRD-PARTY-NOTICES.TXT` from the `Microsoft.NETCore.App.Host.win-x64` or `Microsoft.NETCore.App.Host.win-arm64` pack used to build its launcher. Keep these alongside the Hearthfall notices under a separate folder such as `dotnet-notices/`.
 

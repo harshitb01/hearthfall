@@ -52,7 +52,11 @@ internal sealed class Jukebox
             if (File.Exists(path)) tracks.Add(new(title, "Kevin MacLeod", path));
         }
         if (tracks.Count == 0) tracks.Add(new("Music files not found", "Use + Add to choose a song", null));
-        foreach (var song in songs) if (File.Exists(song)) Append(song);
+        foreach (var song in songs)
+        {
+            // Remember songs on a drive that isn't there right now.
+            if (File.Exists(song)) Append(song); else added.Add(song);
+        }
     }
 
     public IReadOnlyList<Track> Tracks => tracks;

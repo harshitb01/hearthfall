@@ -256,9 +256,9 @@ internal sealed partial class SnowScene
     }
 
     /// <summary>Lets go of whatever is held, for example when Windows takes the mouse away mid-drag.</summary>
-    public void CancelPress(Pt m)
+    public void CancelPress()
     {
         pressedProp = null;
-        ReleaseProp(m);
+        ReleaseProp(Pt.Zero);
     }
 }
